@@ -6,7 +6,10 @@
 ! "YOUR CODE" and "END YOUR CODE"; declare any extra local variables you need
 ! under "Internal variables".
 !
-! Suggested order: 1 -> 6. After each one run
+! Routines 7 -> 11 are the two-ended bond model (site_bond blocks). Routine 11
+! is the one the main program calls; it uses 8, 9 and 10.
+!
+! Suggested order: 1 -> 11. After each one run
 !     make && bin/tensor_test
 ! which checks the routines one at a time against hand-computed numbers.
 !
@@ -87,9 +90,10 @@ module tensor_methods
 
 
 !**************************************************************************
-! 3. Radial basis for ONE pair: warped Chebyshev polynomials times the cutoff.
+! 3. Radial basis for ONE pair: warped Chebyshev polynomials times the SQUARED
+!    cutoff (the models are fitted with cutoff_function = "cosine2").
 !
-!    radial(n) = T_{n-1}(x) * cosine_cutoff(r, rcut),   x = 2*(r/rcut - 1)**2 - 1
+!    radial(n) = T_{n-1}(x) * cosine_cutoff(r, rcut)**2,   x = 2*(r/rcut - 1)**2 - 1
 !
 !    Called per neighbour (not for all neighbours at once): nothing is stored,
 !    and the caller slices the first C_x channels for the cross group.
@@ -292,6 +296,207 @@ module tensor_methods
 
 !   Input variables
     real*8, intent(in) :: site_scalars(:, :), v(:, :, :)
+!   In/out variables
+    real*8, intent(inout) :: tensor(:)
+!   Internal variables
+
+!   YOUR CODE
+!   (nothing: adding zero leaves the running total unchanged)
+!   END YOUR CODE
+
+  end subroutine
+!**************************************************************************
+
+!**************************************************************************
+! 7. Legendre polynomials P_0 .. P_lmax at one point x (x = cos of an angle).
+!
+!      P_0 = 1,  P_1 = x,  (l + 1) P_{l+1} = (2l + 1) x P_l - l P_{l-1}
+!
+!    P is declared from index 0 so that P(l) is P_l.
+  subroutine legendre_polynomials(x, l_max, P)
+
+    implicit none
+
+!   Input variables
+    real*8, intent(in) :: x
+    integer, intent(in) :: l_max
+!   Output variables
+    real*8, intent(out) :: P(0:l_max)
+!   Internal variables
+
+!   YOUR CODE
+    P = 0.d0
+!   END YOUR CODE
+
+  end subroutine
+!**************************************************************************
+
+
+
+
+!**************************************************************************
+! 8. Bond descriptors of ONE atom i: one unit vector per bond (i, j).
+!
+!    The arrays are this atom's slice of the neighbour list, as in routine 4:
+!    entry 1 is the atom itself (rjs = 0, skip it). A BOND is every other entry
+!    with rjs(k) < rcut. rcut is the bond cutoff, not the readout's.
+!
+!    For bond j the descriptor describes the bond length and where the atom's
+!    OTHER bonds k sit relative to it:
+!
+!      b(index, j) = R_a(r_ij) * sum_{k /= j} R_c(r_ik) * P_l(cos theta_jik)
+!                                 (sum over bonds k whose neighbour is species t)
+!
+!      index = (a - 1)*C*T*(L + 1) + ((c - 1)*T + (t - 1))*(L + 1) + l + 1
+!      a, c = 1 .. C     radial channels, C = bond_channels   (types.f90)
+!      t    = 1 .. T     species of neighbour k, T = n_species
+!      l    = 0 .. L     Legendre order, L = bond_lmax        (types.f90)
+!
+!    R is radial_basis (routine 3) at THIS rcut with C channels; cos theta_jik
+!    is the dot product of the two unit bond vectors (clamp it to [-1, 1]).
+!    Finally scale each column to unit length; a column of zeros (an atom with
+!    a single bond) stays zero.
+!
+!    Output:
+!      n_bonds                 number of bonds of this atom
+!      bond_entry(1:n_bonds)   position k of each bond in the slice (2 .. n)
+!      b(:, 1:n_bonds)         the descriptors, in the same order
+!    Entries beyond n_bonds are not read by the caller.
+  subroutine get_bond_descriptors(rjs, xyz, neighbor_species, n_species, rcut, n_bonds, bond_entry, b)
+
+    implicit none
+
+!   Input variables
+    real*8, intent(in) :: rjs(:), xyz(:, :), rcut
+    integer, intent(in) :: neighbor_species(:), n_species
+!   Output variables
+    integer, intent(out) :: n_bonds, bond_entry(:)
+    real*8, intent(out) :: b(:, :)
+!   Internal variables
+
+!   YOUR CODE
+    n_bonds = 0
+    bond_entry = 0
+    b = 0.d0
+!   END YOUR CODE
+
+  end subroutine
+!**************************************************************************
+
+
+
+
+!**************************************************************************
+! 9. Geometry of ONE bond: what its scalars are multiplied by.
+!
+!    f = cosine_cutoff(r, rcut)**2     (squared: smooth at the long cutoff)
+!
+!    dipole          g(1:3, 1) = f * xyz              the FULL bond vector, not the
+!                                                     unit vector; sign as stored
+!    polarisability  g(1:6, 1) = f * (1, 1, 1, 0, 0, 0)
+!                    g(1:6, 2) = f * (u u^T - I/3)    u = xyz / r, Voigt order
+!                                                     xx yy zz xy yz zx as in routine 4
+!
+!    g(1:D, 1:K_b): K_b = 1 for a dipole, 2 for a polarisability.
+  subroutine get_bond_geometry(r, xyz, rcut, model_type, g)
+
+    implicit none
+
+!   Input variables
+    real*8, intent(in) :: r, xyz(1:3), rcut
+    integer, intent(in) :: model_type
+!   Output variables
+    real*8, intent(out) :: g(:, :)
+!   Internal variables
+
+!   YOUR CODE
+    g = 0.d0
+!   END YOUR CODE
+
+  end subroutine
+!**************************************************************************
+
+
+
+
+!**************************************************************************
+! 10. Bond scalars of one site_bond block: the two-ended kernel.
+!
+!      t(k, j) = delta**2 * sum_m [ (b_j . Qb_m) * (q_i . Qi_m) * (q_j . Qj_m) ]**zeta * alphas(k, m)
+!
+!      b(1:n_bond, 1:n_bonds)        bond descriptors of the bonds in this block
+!      soap_i(1:n_soap)              SOAP of the centre atom (the same for all bonds)
+!      soap_j(1:n_soap, 1:n_bonds)   SOAP of each bond's neighbour atom
+!      Qb, Qi, Qj(:, 1:n_sparse)     the three parts of each sparse bond m
+!      alphas(1:K_b, 1:n_sparse)
+!      t(1:K_b, 1:n_bonds)
+!
+!     Three dot products MULTIPLIED, then the power: a sparse bond only counts
+!     when the bond AND both end atoms resemble it. Like routine 5, this is
+!     matrix products with an element-wise step in between. n_bonds can be 0.
+  subroutine get_bond_scalars(b, soap_i, soap_j, Qb, Qi, Qj, alphas, delta, zeta, t)
+
+    implicit none
+
+!   Input variables
+    real*8, intent(in) :: b(:, :), soap_i(:), soap_j(:, :), Qb(:, :), Qi(:, :), Qj(:, :), alphas(:, :), delta, zeta
+!   Output variables
+    real*8, intent(out) :: t(:, :)
+!   Internal variables
+
+!   YOUR CODE
+    t = 0.d0
+!   END YOUR CODE
+
+  end subroutine
+!**************************************************************************
+
+!**************************************************************************
+! 11. Add the site_bond blocks to the frame total. Called by the main program
+!     once per frame and MPI rank, after every soap_turbo block has run.
+!
+!     The neighbour arrays are this rank's slices, exactly as in routine 4:
+!       n_neigh(i)            entries of atom i, the first being the atom itself
+!       neighbors_list(k)     atom id of entry k in the SUPERCELL. The atom of
+!                             the unit cell it is an image of is
+!                               modulo(neighbors_list(k) - 1, n_total_sites) + 1
+!       rjs(k), xyz(1:3, k)   distance and vector of entry k
+!       neighbor_species(k)   species of entry k; for an atom's first entry this
+!                             is the species of the atom itself
+!     soap_store(1:n_soap, 1:n_total_sites)   SOAP vector of every atom of the
+!                             unit cell, column = atom id (filled by the main program)
+!     readout%bond(1:readout%n_bond_blocks)   the blocks (type bond_site_model,
+!                             types.f90). All blocks share one rcut.
+!     tensor(1:D)             the running frame total: ADD to it
+!
+!     What has to happen, for each atom i of the slice:
+!       - its bonds and their descriptors: routine 8, once per atom, on the
+!         atom's own part of the arrays
+!       - for each block whose central_species is the species of atom i:
+!           . keep the bonds whose neighbour has the block's neighbor_species
+!           . collect their descriptors and the SOAP vector of each neighbour
+!             (soap_store, through the modulo above); the centre's SOAP vector
+!             is the column of atom i itself
+!           . their scalars: routine 10, with the block's Qb, Qi, Qj, alphas,
+!             delta and zeta
+!           . for each kept bond: its geometry g(1:D, 1:K_b) from routine 9,
+!             then  tensor = tensor + sum_k g(:, k) * t(k, bond)
+!     K_b = D/3 (1 for a dipole, 2 for a polarisability); D = readout%n_dim.
+!     The bond descriptor has bond_channels**2 * n_species * (bond_lmax + 1) entries.
+!
+!     Things to watch: where atom i's entries start in the arrays (a running
+!     offset, as k is in routine 4); an atom can have no bond of a block's
+!     neighbour species; arrays whose size depends on the atom must be
+!     allocated and deallocated inside the loop.
+  subroutine add_bond_blocks(n_neigh, neighbors_list, rjs, xyz, neighbor_species, n_total_sites, n_species, &
+                             readout, soap_store, tensor)
+
+    implicit none
+
+!   Input variables
+    integer, intent(in) :: n_neigh(:), neighbors_list(:), neighbor_species(:), n_total_sites, n_species
+    real*8, intent(in) :: rjs(:), xyz(:, :), soap_store(:, :)
+    type(tensor_readout), intent(in) :: readout
 !   In/out variables
     real*8, intent(inout) :: tensor(:)
 !   Internal variables

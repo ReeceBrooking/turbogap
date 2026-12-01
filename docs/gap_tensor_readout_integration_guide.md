@@ -17,9 +17,10 @@ index forms and the Python line references. The Python itself is
 ## Status: the plumbing is staged
 
 Everything in sections 5 to 7 is already in the code, marked with comments
-starting `STAGED`. What is left is the six routine bodies in
+starting `STAGED`. What is left is the routine bodies in
 [src/tensor_methods.f90](../src/tensor_methods.f90), in the order given
-there. Check them with
+there: 1 to 6 for the SOAP part, 7 to 11 for the two-ended bond model
+(section 11). Check them with
 
 ```
 make && bin/tensor_test
@@ -38,8 +39,8 @@ does and why. Two details differ from the text below, both simplifications:
 
 ## Scope of this version
 
-SOAP site models only. No 2b or 3b site models, no triplet loop, no angular
-kernel.
+SOAP site models, plus the two-ended bond model (`site_bond` blocks, section
+11). No 2b or 3b site models, no angular kernel.
 
 | | dipole | polarisability |
 |---|---|---|
@@ -50,7 +51,7 @@ kernel.
 Hard-coded for now:
 
 - bond vector: unit vector `û = d/|d|` everywhere;
-- cutoff function: cosine, `f_c = (1 + cos(π r / r_c)) / 2`;
+- cutoff function: cosine squared, `f_c = ((1 + cos(π r / r_c)) / 2)²`;
 - radial family: warped Chebyshev (guide 3.2);
 - species-pair columns: on.
 
@@ -65,21 +66,16 @@ extra code: it is two more `soap_turbo` blocks reading out through the same
 
 ## 0. Read this first
 
-1. **The models must be fitted with these settings.** The production dipole
-   model in guide section 1 uses full `d`, cosine², a 2b site model and a
-   dipole cross group. None of that is in this scope. A dipole model for this
-   port needs `dipole_unit_vector = True`, `dipole_cutoff = "cosine"`,
-   `gap_site_models = ["soap"]`, `gap_cross_channels = 0`, and the bond-vector
-   sign flipped to TurboGAP's convention (2.1). The production
-   polarisability model needs refitting without its 3b block. Have the reader
-   stop with an error if the model file says anything else (5.1), so a
-   mismatched model cannot run quietly.
-2. **The exporter the guide describes is not in the TNEP checkout.** Guide
-   section 7.7 names `model_io.save_gap_model` / `load_gap_model`. Neither
-   exists in any `.py` file under `~/unix` (branch
-   `ExperimentalPolarisability`, commit `9030017`), and `GapDipoleModel` is
-   in-memory only. Phase 0 is real work. Section 8 says which Python objects
-   to write.
+1. **The models must be fitted with these settings.** `gap_dipole.production`
+   in the TNEP repo pins them, and `python gap_dipole.py dipole` (or `pol`)
+   fits and exports the model: unit bond vector, cosine² cutoff, warped
+   Chebyshev radial, species-pair columns, SOAP site model plus the two-ended
+   bond model, no dipole cross group. The reader stops with an error if the
+   model file says anything else (5.1), so a mismatched model cannot run
+   quietly.
+2. **The exporter exists in the TNEP working tree.** `model_io.save_gap_model`
+   writes the `.gap` file and its data files, `load_gap_model` reads them back
+   (round trip tested, bond blocks included). Section 8 describes the layout.
 3. **The tensor SOAP blocks use the standard keywords `desc_sparse` and
    `alphas_sparse`** (guide 7.7), the same ones an energy GAP uses. With
    `do_prediction = .true.` the existing reader would open the `K`-column α
@@ -176,21 +172,19 @@ Four things to do on entry:
    range.
 
 **The sign convention is settled on the Python side.** TurboGAP stores the
-vector from the centre to the neighbour (`r_j − r_i`). The Python currently
-uses the opposite (`d = -D` at `data.py:483`, and again in
-`gap_models._site_pairs`). The decision is to flip the Python and refit, so
-the Fortran needs no sign handling at all.
+vector from the centre to the neighbour (`r_j − r_i`), and the fitting code
+(branch `GapFit` of the TNEP repo: `data._neighbor_dipole_V` and
+`gap_models._site_pairs`) now uses the same, so the Fortran needs no sign
+handling at all.
 
 What that means in practice:
 
-- A dipole model fitted **before** the flip gives exactly `−μ` in TurboGAP,
-  because every dipole column is linear in `û`. Only export dipole models
-  fitted after it.
-- Polarisability models are unaffected either way: `û` only ever appears
-  twice in a product (`û ûᵀ`, and `v^p v^qᵀ` in the cross group), so the sign
-  cancels. Old and new fits give the same χ.
-- The reference dumps for the dipole (section 8) must come from the flipped
-  Python, or `V_i` will disagree by a sign in every column.
+- A dipole model fitted with the old convention (`d = r_i − r_j`, any fit
+  from before the `GapFit` branch) gives exactly `−μ` in TurboGAP, because
+  every dipole column is linear in the bond vector. Only export dipole models
+  fitted on `GapFit`.
+- Polarisability models are unaffected either way: the bond vector only ever
+  appears twice in a product, so the sign cancels.
 
 Edge case, only for cells shorter than `r_c`: the Python drops pairs where the
 neighbour is a periodic image of the centre itself (`keep = i != j`,
@@ -492,7 +486,7 @@ The `tensor_readout` keywords from guide 7.7, for reference:
 | `n_channels` | read: `C` |
 | `cross_channels` | read: `C_x` |
 | `radial` | check: warped Chebyshev |
-| `cutoff_function` | check: cosine |
+| `cutoff_function` | check: cosine2 |
 | `species_pairs` | check: on |
 | `unit_vector` | check: true |
 | `cross_l_max` | ignore (3b only) |
@@ -796,7 +790,7 @@ checkout (0.2), so this section lists where the data for them lives.
 | `target_mode` | 1 | 2 |
 | `gap_site_models` | `["soap"]` | `["soap"]` |
 | `dipole_unit_vector` | `True` | `True` |
-| `dipole_cutoff` | `"cosine"` | `"cosine"` |
+| `dipole_cutoff` | `"cosine2"` | `"cosine2"` |
 | `dipole_radial` | `"chebyshev_warped"` | `"chebyshev_warped"` |
 | `dipole_species_pairs` | `"symmetric"` | `"symmetric"` |
 | `gap_cross_channels` | 0 | `C_x` (4 in production) |
@@ -893,3 +887,106 @@ serial only.
 
 Target widths to check first, with `C = 10`, `T = 2`: dipole `K = 20`;
 polarisability with `C_x = 4`: `K = 40 + 36 = 76`.
+
+---
+
+## 11. The two-ended bond model
+
+Maths: guide section 3.10. Plan: phase 7. Everything in this section except
+the five routine bodies is staged, marked `STAGED (bond model)`.
+
+### 11.1 What is different from a SOAP block
+
+| | SOAP block | bond block |
+|---|---|---|
+| entity that gets scalars | an atom | an ordered pair (i, j) within the bond cutoff |
+| kernel input | SOAP of the atom | bond descriptor, SOAP of i, SOAP of j (three dot products multiplied) |
+| geometry it multiplies | `v_i`, sums over the atom's neighbours | the one bond's own vector or tensor |
+| columns | `K` (20 to 76) | `K_b` = 1 (dipole) or 2 (polarisability) |
+| one block per | centre species | bond type = (centre species, neighbour species) |
+| cutoff | readout `r_c` | its own, longer (6.5 Å) |
+
+### 11.2 The life of a bond block
+
+1. **Read** (`read_gap_hypers`): a `site_bond` block gives `bond_type`, `rcut`,
+   `n_bond`, `zeta`, `delta`, `n_columns` and two files. `bond_type` is
+   `(t_i − 1)·T + t_j`. The sparse file has one sparse bond per column,
+   `[ bond descriptor | SOAP_i | SOAP_j ]`; the reader splits it into
+   `readout%bond(n)%Qb`, `%Qi`, `%Qj`. `rcut_max` is raised to the bond cutoff,
+   so the neighbour list reaches it without further changes.
+2. **Broadcast** (`turbogap.f90`, with the rest of `readout`).
+3. **Collect SOAP** (`get_gap_soap`): a bond needs the SOAP of both end atoms,
+   which can be of different species and so come from different `soap_turbo`
+   blocks. Each block copies its vectors into `soap_store(:, global atom id)`.
+   After the block loop one `mpi_allreduce` gives every rank the full array.
+4. **Evaluate** (`add_bond_blocks`, routine 11 in `tensor_methods.f90`, yours;
+   the call from `turbogap.f90` is staged, once per frame and rank): for each
+   of the rank's atoms, routine 8 once; then for each block of that centre
+   species, the bonds of the block's neighbour species, routine 10 for their
+   scalars, routine 9 for each bond's geometry, and `g · t` added to the frame
+   total.
+5. **Reduce and write**: unchanged. The bond contributions are in `tensor_pred`
+   before the existing `mpi_reduce`.
+
+### 11.3 The five routines, in Fortran indexing
+
+All sizes: `C_b = bond_channels = 4`, `L_b = bond_lmax = 2` (parameters in
+`types.f90`), `T = n_species`.
+
+**7. `legendre_polynomials(x, l_max, P)`**: `P(0:l_max)`.
+Python: `gap_models.legendre`.
+
+**8. `get_bond_descriptors(rjs, xyz, neighbor_species, n_species, rcut, n_bonds, bond_entry, b)`**
+for ONE atom. The inputs are that atom's slice of the pair arrays, entry 1
+being the atom itself. A bond is every other entry with `rjs(k) < rcut`.
+
+    b(index, j) = R_a(r_ij) · Σ_{k ≠ j, species(k) = t} R_c(r_ik) · P_l(cos θ_jik)
+    index = (a − 1)·C_b·T·(L_b + 1) + ((c − 1)·T + (t − 1))·(L_b + 1) + l + 1
+
+with `a, c = 1..C_b`, `t = 1..T`, `l = 0..L_b`; `R` is `radial_basis` at the
+bond cutoff. Each column is then scaled to unit length (a zero column stays
+zero). `bond_entry(j)` is the position of bond j in the slice.
+Python: `gap_models.bond_entities` (the lines building `w`, `A` and `b`).
+
+**9. `get_bond_geometry(r, xyz, rcut, model_type, g)`** for ONE bond, with
+`f = cosine_cutoff(r, rcut)**2`:
+
+    dipole           g(1:3, 1) = f · xyz                 (full vector, as stored)
+    polarisability   g(1:6, 1) = f · (1, 1, 1, 0, 0, 0)
+                     g(1:6, 2) = f · (û ûᵀ − I/3)         Voigt xx yy zz xy yz zx
+
+Python: `gap_models.bond_entities` (`fc`, `geo`).
+
+**10. `get_bond_scalars(b, soap_i, soap_j, Qb, Qi, Qj, alphas, delta, zeta, t)`**
+for the bonds of one atom that belong to one block:
+
+    t(k, j) = δ² · Σ_m [ (b_j · Qb_m) · (q_i · Qi_m) · (q_j · Qj_m) ]^ζ · alphas(k, m)
+
+Python: `gap_dipole._gram` (the product) and `gap_dipole._phi_frame`.
+
+**11. `add_bond_blocks(n_neigh, neighbors_list, rjs, xyz, neighbor_species, n_total_sites, n_species, readout, soap_store, tensor)`**
+The neighbour arrays are the rank's slices, as in routine 4. Two facts it
+relies on: the first entry of each atom's list is the atom itself, so
+`neighbor_species` there is the centre's species; and `neighbors_list(k)` is a
+supercell id, so the column of `soap_store` for entry k is
+`modulo(neighbors_list(k) − 1, n_total_sites) + 1`. For a bond of block `ib`:
+
+    tensor(1:D) = tensor(1:D) + Σ_k g(:, k) · t(k, bond)
+
+Python: the `"bond"` branch of `gap_dipole._site_terms` together with
+`gap_dipole._phi_frame`.
+
+### 11.4 Sign of the dipole
+
+Routine 9 uses `xyz` as stored (`r_j − r_i`), like routine 4. The fitting code
+uses the same convention (2.1), so no sign handling is needed for the bond
+block either.
+
+### 11.5 Cost
+
+The neighbour list now reaches 6.5 Å: about 110 neighbours per atom in water
+against 25 at 4 Å. Routine 8 is a double loop over an atom's bonds, about 12 000
+angle evaluations per atom, each adding into 12 slots per radial channel `a`.
+Routine 10 is three matrix products per block with `n_bonds × 500` kernel
+entries. Both are small next to the SOAP descriptor, but routine 8 is where a
+careless inner loop would show.

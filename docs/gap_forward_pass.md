@@ -1,16 +1,22 @@
 # GAP forward pass — porting guide for the two production models
 
 What a Fortran implementation has to compute to evaluate the production TNEP GAP models
-on a frame: the dipole model (SOAP + 2b site model + dipole cross group, 1.47 % test RRMSE on
-bulk water) and the polarisability model (SOAP at two scales + 3b site model + polarisability
-cross group, 13.0 / 13.9 %). Fitting is out of scope; a model is fixed tensors plus the
-constants below. The SOAP-turbo descriptor is an input: one unit-normalised vector per atom
-from the existing implementation. Everything here is read off the NumPy reference path
+on a frame. Both are SOAP site scalars on the one-hop bond basis plus the two-ended bond
+model (section 3.10): the dipole model (0.89 % test RRMSE on bulk water) and the
+polarisability model, which adds the polarisability cross group (10.7 / 10.7 %, diagonal /
+off-diagonal). Fitting is out of scope; a model is fixed tensors plus the constants below.
+The SOAP-turbo descriptor is an input: one unit-normalised vector per atom from the existing
+implementation. Everything here is read off the NumPy reference path
 `gap_dipole._predict_numpy`, which the fit also uses, so fit and prediction cannot disagree.
+
+Sections 3.7 and 3.8 (2b and 3b site models) and the second SOAP scale describe the previous
+production models. The Python still supports them; the current models and the port do not use
+them.
 
 Notation: `N` atoms, `T = 2` species in the order `types = [8, 1]` (O, H), `t_i` the type index
 of atom i, `D` = 3 (dipole) or 6 (polarisability, Voigt `xx yy zz xy yz zx`), `M_t` sparse points
-of species t, `Q = 216` the SOAP width. Kernel power ξ = 2 throughout. All arithmetic float64.
+of species t, `Q` the SOAP width (216 for these models). Kernel power ξ = 2 throughout. All arithmetic
+float64.
 
 ---
 
@@ -20,15 +26,17 @@ of species t, `Q = 216` the SOAP width. Kernel power ξ = 2 throughout. All arit
 |---|---|---|
 | target | μ [3], e·a₀ (no conversion) | χ = V(ε−1)/4π [6 Voigt], Å³ |
 | readout and SOAP cutoff r_c | 3.5 Å | 4.0 Å |
-| cutoff function f_c | cosine² | cosine |
-| bond vector in the readout | full d | unit û |
-| radial channels C | 10 | 10 |
-| site models (own sparse set and α each) | soap (250 / species), 2b (40 / species) | soap (250), 3b (40), soap at 6.0 Å (250) |
-| δ per block (enters squared) | soap 1.0, 2b 0.1 | soap 1.0, 3b 0.1, soap-6Å 1.0 |
-| cross group channels C_x | 2 | 4, Legendre order L = 3 |
-| 2b / 3b descriptor channels C_s, order L_s | 10 | 6, 1 |
+| cutoff function f_c | cosine² | cosine² |
+| bond vector in the readout | unit û | unit û |
+| radial channels C | 24 | 6 |
+| cross group channels C_x | 0 | 2 |
+| site models (own sparse set and α each) | soap (100 / species), bond (500 / bond type) | soap (100 / species), bond (500 / bond type) |
+| bond cutoff | 6.5 Å | 6.5 Å |
+| amplitude δ per block (enters squared) | soap 0.1, bond 0.01 | soap 0.1, bond 0.1 |
+| regularisation σ (fit only) | 1e-3 | 1e-3 |
 
-Exact settings: `diagnostics/gap_experiments/gap_scan.py` (`MU`, `POL`, `ROWS`).
+Exact settings: `gap_dipole.production` (TNEP repo). `python gap_dipole.py dipole` or `pol`
+fits the model and writes it to `GAP/gap_files/`.
 
 ---
 
@@ -56,7 +64,7 @@ A frame needs positions, the (orthorhombic, periodic) cell, atomic numbers → `
 All pairs `(i, j)` with `|r_i − r_j + L| < r_c`, periodic images included, `i == j` excluded, both
 orders present. Bond vector
 
-    d_ij = r_i − r_j        (neighbour → centre)
+    d_ij = r_j − r_i        (centre → neighbour, as TurboGAP stores it)
 
 Water cells (L ≈ 12.4 Å) satisfy `L ≥ 2 r_c`, so minimum-image over all atom pairs is exact.
 Order the list by centre; every readout below is a segmented sum over the centre i.
@@ -67,8 +75,7 @@ With `r = |d|` and `x = 2 (r/r_c − 1)² − 1`:
 
     R_n(r) = T_n(x) · f_c(r),   n = 0 … C−1,   T_0 = 1, T_1 = x, T_{n+1} = 2x T_n − T_{n−1}
 
-    f_c(r) = ((1 + cos(π r / r_c)) / 2)²    dipole
-    f_c(r) = (1 + cos(π r / r_c)) / 2       polarisability
+    f_c(r) = ((1 + cos(π r / r_c)) / 2)²    both models (cutoff_function = "cosine2")
 
 One recurrence serves every radial weight in the model; the bond basis uses C = 10 channels,
 the cross group C_x (2 or 4), the 2b/3b descriptors C_s (10 or 6).
@@ -153,10 +160,43 @@ For each block m and atom i of species t, with that block's descriptor `q_i` (q,
 
 Then
 
-    dipole:          μ = Σ_i Σ_{k<36}  ( s^soap_i[k] + s^2b_i[k] ) · v_i[:, k]
-    polarisability:  χ = Σ_i [ Σ_{k<76} ( s^soap_i[k] + s^soap6_i[k] ) · v_i[:, k]  +  Σ_{c<144} s^3b_i[c] · W_i[:, c] ]
+    dipole:          μ = Σ_i Σ_{k<48} s^soap_i[k] · v_i[:, k]   +  bond blocks (3.10)
+    polarisability:  χ = Σ_i Σ_{k<34} s^soap_i[k] · v_i[:, k]   +  bond blocks (3.10)
+
+(The previous models added `s^2b_i` and `s^soap6_i` to `s^soap_i` and a 3b term
+`Σ_c s^3b_i[c] · W_i[:, c]`.)
 
 No offsets, no mean, no unit conversion, no post-processing.
+
+### 3.10 Two-ended bond model
+
+Entities are ordered pairs, not atoms: every `(i, j)`, `i ≠ j`, with `r_ij < r_b` (the bond
+cutoff, 6.5 Å; longer than r_c, so it needs its own pair list). Bond type
+`τ = t_i·T + t_j` (0-based); each type has its own sparse set and α.
+
+**Bond descriptor**, `C_b = 4` radial channels, Legendre order `L_b = 2`, radial basis of 3.2
+evaluated at `r_b`:
+
+    A_ij[c, t′, l] = Σ_{k ≠ j, t_k = t′} R_c(r_ik) · P_l(cos θ_jik)       k over the bonds of i
+    b_ij[a, c, t′, l] = R_a(r_ij) · A_ij[c, t′, l]
+
+flattened in the order `((a·C_b + c)·T + t′)·(L_b + 1) + l` (width `C_b²·T·(L_b+1)` = 96) and
+scaled to unit length; a zero vector (an atom with one bond) stays zero.
+
+**Kernel.** A sparse bond m is three unit vectors `(b_m, q_m^i, q_m^j)`. With `q_i`, `q_j` the
+SOAP vectors of 3.6 of the two end atoms:
+
+    k(ij, m) = [ (b_ij · b_m) · (q_i · q_m^i) · (q_j · q_m^j) ]^ξ
+    s_ij[k] = δ_bond² · Σ_m alpha[bond][τ][m, k] · k(ij, m)
+
+**Geometry and readout**, with `f = f_c(r_ij)` at `r_b` (the same squared cosine as 3.2):
+
+    dipole (K_b = 1):          g_ij = f · d_ij                       FULL bond vector, not û
+    polarisability (K_b = 2):  g_ij = f · { I,  û û^T − I/3 }        Voigt
+
+    y  +=  Σ_ij Σ_k s_ij[k] · g_ij[:, k]
+
+Reference: `gap_models.bond_entities` (descriptor, types, geometry), `gap_dipole._gram` (kernel).
 
 ---
 
@@ -173,6 +213,9 @@ No offsets, no mean, no unit conversion, no post-processing.
 | 2b descriptor | `T·C_s` | `t′·C_s + n` |
 | 3b descriptor | `3·C_s²·(L_s+1)` | `((S·C_s + n)·C_s + n′)·(L_s+1) + l` |
 | species-pair slot S | 3 | (O,O)=0, (O,H)=1, (H,H)=2 |
+| bond type τ | `T²` | `t_i·T + t_j` |
+| bond descriptor | `C_b²·T·(L_b+1)` = 96 | `((a·C_b + c)·T + t′)·(L_b+1) + l` |
+| sparse bond (file row) | `96 + 2Q` | `[ b | q^i | q^j ]` |
 | `alpha[m][t]` | `[M_t, K_m]` | row = sparse point, column = readout column |
 
 ---
@@ -181,24 +224,27 @@ No offsets, no mean, no unit conversion, no post-processing.
 
 Dipole (`D = 3`):
 
-| block | sparse / species | Q | K | α per species |
-|---|---|---|---|---|
-| soap | 250 | 216 | 36 (20 + 16) | [250, 36] |
-| 2b | 40 | 20 | 36 | [40, 36] |
+| block | sparse sets | points each | descriptor width | K | α per set |
+|---|---|---|---|---|---|
+| soap | 2 (species) | 100 | Q | 48 (24·2) | [100, 48] |
+| bond | 4 (bond types) | 500 | 96 + 2Q | 1 | [500, 1] |
 
 Polarisability (`D = 6`):
 
-| block | sparse / species | Q | K | α per species |
-|---|---|---|---|---|
-| soap (4.0 Å) | 250 | 216 | 76 (40 + 36) | [250, 76] |
-| 3b | 40 | 216 | 144 | [40, 144] |
-| soap (6.0 Å) | 250 | 216 | 76 | [250, 76] |
+| block | sparse sets | points each | descriptor width | K | α per set |
+|---|---|---|---|---|---|
+| soap | 2 (species) | 100 | Q | 34 (2·6·2 + 10) | [100, 34] |
+| bond | 4 (bond types) | 500 | 96 + 2Q | 2 | [500, 2] |
 
-Model size: 0.6 MB (dipole), 1.4 MB (polarisability) in float64.
+Columns: 11 600 (dipole), 10 800 (polarisability).
 
 ---
 
 ## 6. Profile of the Python forward pass
+
+Measured on the previous production models (SOAP + 2b, and SOAP at two scales + 3b); not
+re-measured for the current ones. The bond model adds a 6.5 Å pair list (about 110 neighbours
+per atom in water) and, per atom, about 12 000 angle terms for the bond descriptors.
 
 50 test frames of bulk water (96 atoms each), NumPy float64 on CPU, quippy threaded over the
 frames; wall time per stage, measured outside the profiler:
@@ -231,6 +277,8 @@ frames; wall time per stage, measured outside the profiler:
 
 ## 7. Port checklist
 
+0. Current models: steps 1, 2, 5 (SOAP blocks) and 7 (bond blocks). Steps 3 and 4 beyond `V_i`
+   and the cross vectors belong to the previous models.
 1. Take `q_i` (and `q6_i` for polarisability) from soap_turbo as is.
 2. One pair list per frame at r_c, both orders, centre-sorted; one Chebyshev recurrence at
    `max(C, C_x, C_s)` channels serves the bond basis, the cross group and the 2b/3b descriptors.
@@ -247,13 +295,20 @@ frames; wall time per stage, measured outside the profiler:
    `test_pol_cross_group_identity_and_column_count`, `test_site_models_column_count_and_exact_recovery`,
    `test_unit_vector_geometry_used_by_fit_and_predict`) are the smallest executable statements
    of these conventions.
-7. Model file: `model_io.save_gap_model(model, "<run>/gap_files/<name>.gap")` writes the
+7. Bond blocks: a second pair list at r_b; per atom the bond descriptors (3.10), then per bond
+   type the three-factor kernel, the `K_b` scalars and the contraction with the bond's own
+   geometry. Needs the SOAP vector of both end atoms, so keep `q` for every atom of the frame.
+   Validate against `gap_models.bond_entities` and `tests/test_gap_dipole.py`
+   (`test_bond_site_model_fit_predict_save_load`).
+8. Model file: `model_io.save_gap_model(model, "<run>/gap_files/<name>.gap")` writes the
    TurboGAP layout, `model_io.load_gap_model` reads it back (round trip tested against
    `gap_dipole.predict`). The `.gap` file starts with a `tensor_readout` block (target, species
    order, `rcut`, `n_channels`, `radial`, `cutoff_function`, `species_pairs`, `unit_vector`,
    `cross_channels`, `cross_l_max`), then one block per site model and central species:
    `soap_turbo` (standard hypers), `site_2b` / `site_3b` (`n_channels`, `l_max`); the 6 Å scale
-   is a second run of `soap_turbo` blocks. Every block carries `zeta`, `delta` (= δ_m),
+   is a second run of `soap_turbo` blocks. The bond model is one `site_bond` block per bond
+   type (`bond_type` = τ + 1, `rcut` = r_b, `n_bond` = 96), whose `desc_sparse` rows are
+   `[ b | q^i | q^j ]`. Every block carries `zeta`, `delta` (= δ_m),
    `n_columns` (= K_m), `desc_sparse` (`[M_t, Q_m]`, QUIP sparseX layout: one value per line,
    point-major) and `alphas_sparse` (`[M_t, K_m]`, one sparse point per line). Paths are
    relative to the directory above `gap_files/`.

@@ -52,7 +52,7 @@ contains
                            & local_properties_cart_der0,&
                            & local_property_indexes, this_i_beg, this_i_end, this_j_beg,&
                            & this_j_end, virial, lp_index, &
-                           is_tensor, alphas_tensor, v_readout, tensor0)
+                           is_tensor, alphas_tensor, v_readout, tensor0, soap_store)
 
       implicit none
 
@@ -65,6 +65,9 @@ contains
       real*8, intent(inout) :: tensor0(:)
       real*8, allocatable :: site_scalars(:, :), v_sites(:, :, :)
       integer :: n_dim_tensor
+      !   STAGED (bond model): SOAP vector of every atom of the frame, column =
+      !   GLOBAL atom id. Unallocated when the model has no site_bond blocks.
+      real*8, allocatable, intent(inout) :: soap_store(:, :)
 
       !   Input variables
       type(local_property_soap_turbo), allocatable, intent(in) :: local_property_models(:)
@@ -275,6 +278,14 @@ contains
          call get_site_scalars(soap, Qs, alphas_tensor, delta, zeta, site_scalars)
          call contract_readout(site_scalars, v_sites, tensor0(1:n_dim_tensor))
          deallocate (site_scalars, v_sites)
+         !   STAGED (bond model): keep this block's SOAP vectors. The bond blocks
+         !   run after all soap_turbo blocks and need both end atoms of a bond,
+         !   which can be of different species (different blocks).
+         if (allocated(soap_store)) then
+            do i = 1, n_sites
+               soap_store(:, in_to_out_site(i)) = soap(:, i)
+            end do
+         end if
       end if
 
       !###########################################!

@@ -175,6 +175,10 @@ program turbogap
   type(tensor_readout) :: readout
   real*8, allocatable :: v_readout(:,:,:)
   real*8 :: tensor_pred(1:6) = 0.d0, this_tensor_pred(1:6) = 0.d0
+  ! STAGED (bond model): SOAP vector of every atom of the frame (column = atom
+  ! id), filled block by block in get_gap_soap; and two sizes for the broadcast.
+  real*8, allocatable :: soap_store(:,:), soap_store_mpi(:,:)
+  integer :: n_bond_rows, n_bond_soap
 
   !vdw crap
   real*8, allocatable :: v_neigh_vdw(:), energies_vdw(:), forces_vdw(:,:), this_energies_vdw(:), this_forces_vdw(:,:)
@@ -550,6 +554,39 @@ program turbogap
      readout%is_tensor = (readout%model_type /= model_energy)
      if( readout%is_tensor )then
         call get_readout_sizes(readout, n_species)
+     end if
+     !   STAGED (bond model): the site_bond blocks. Sizes first, so that the other
+     !   ranks can allocate; then the arrays.
+     call mpi_bcast(readout%n_bond_blocks, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, ierr)
+     if( readout%n_bond_blocks > 0 )then
+        if( rank /= 0 )allocate( readout%bond(1:readout%n_bond_blocks) )
+        do i = 1, readout%n_bond_blocks
+           call mpi_bcast(readout%bond(i)%central_species, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, ierr)
+           call mpi_bcast(readout%bond(i)%neighbor_species, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, ierr)
+           call mpi_bcast(readout%bond(i)%n_sparse, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, ierr)
+           call mpi_bcast(readout%bond(i)%n_columns, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, ierr)
+           call mpi_bcast(readout%bond(i)%rcut, 1, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, ierr)
+           call mpi_bcast(readout%bond(i)%delta, 1, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, ierr)
+           call mpi_bcast(readout%bond(i)%zeta, 1, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, ierr)
+           if( rank == 0 )then
+              n_bond_rows = size(readout%bond(i)%Qb, 1)
+              n_bond_soap = size(readout%bond(i)%Qi, 1)
+           end if
+           call mpi_bcast(n_bond_rows, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, ierr)
+           call mpi_bcast(n_bond_soap, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, ierr)
+           n_sparse = readout%bond(i)%n_sparse
+           if( rank /= 0 )then
+              allocate( readout%bond(i)%Qb(1:n_bond_rows, 1:n_sparse) )
+              allocate( readout%bond(i)%Qi(1:n_bond_soap, 1:n_sparse) )
+              allocate( readout%bond(i)%Qj(1:n_bond_soap, 1:n_sparse) )
+              allocate( readout%bond(i)%alphas(1:readout%bond(i)%n_columns, 1:n_sparse) )
+           end if
+           call mpi_bcast(readout%bond(i)%Qb, n_bond_rows*n_sparse, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, ierr)
+           call mpi_bcast(readout%bond(i)%Qi, n_bond_soap*n_sparse, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, ierr)
+           call mpi_bcast(readout%bond(i)%Qj, n_bond_soap*n_sparse, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, ierr)
+           call mpi_bcast(readout%bond(i)%alphas, readout%bond(i)%n_columns*n_sparse, MPI_DOUBLE_PRECISION, 0, &
+                MPI_COMM_WORLD, ierr)
+        end do
      end if
 
      !   Processes other than 0 need to allocate the data structures on their own
@@ -1573,6 +1610,13 @@ end if
               call get_readout_geometry( n_neigh(i_beg:i_end), rjs(j_beg:j_end), xyz(1:3, j_beg:j_end), &
                    neighbor_species(j_beg:j_end), n_species, readout, v_readout )
            end if
+           !       STAGED (bond model): room for every atom's SOAP vector. Left
+           !       unallocated for a model without site_bond blocks.
+           if( allocated(soap_store) )deallocate( soap_store )
+           if( readout%n_bond_blocks > 0 )then
+              allocate( soap_store(1:size(readout%bond(1)%Qi, 1), 1:n_sites) )
+              soap_store = 0.d0
+           end if
         end if
 
         !     Loop through soap_turbo descriptors - we always call this routine, even if we don't want to do prediction
@@ -1666,7 +1710,9 @@ end if
                    & local_property_indexes, this_i_beg, this_i_end, this_j_beg, this_j_end, &
                    & this_virial, n_lp_count, &
                    ! STAGED (tensor readout): flag, this block's alphas, geometry, running total
-                   & readout%is_tensor, soap_turbo_hypers(i)%alphas_tensor, v_readout, tensor_pred )
+                   & readout%is_tensor, soap_turbo_hypers(i)%alphas_tensor, v_readout, tensor_pred, &
+                   ! STAGED (bond model): collects this block's SOAP vectors
+                   & soap_store )
 
 
               ! We can have a pointer to specific parts of this_local_properties array to then
@@ -1849,6 +1895,24 @@ end if
            time_gap = time_gap + time2 - time1
 
         end do
+
+        !     STAGED (bond model): every atom's SOAP was computed by exactly one rank,
+        !     so summing the stores over ranks gives each rank the complete one. Then
+        !     this rank adds the bond blocks of its own atoms to its running total.
+        if( readout%is_tensor .and. readout%n_bond_blocks > 0 )then
+#ifdef _MPIF90
+           allocate( soap_store_mpi(1:size(soap_store, 1), 1:n_sites) )
+           call mpi_allreduce(soap_store, soap_store_mpi, size(soap_store), MPI_DOUBLE_PRECISION, MPI_SUM, &
+                MPI_COMM_WORLD, ierr)
+           soap_store = soap_store_mpi
+           deallocate( soap_store_mpi )
+#endif
+           if( i_end >= i_beg )then
+              call add_bond_blocks( n_neigh(i_beg:i_end), neighbors_list(j_beg:j_end), rjs(j_beg:j_end), &
+                   xyz(1:3, j_beg:j_end), neighbor_species(j_beg:j_end), n_sites, n_species, readout, &
+                   soap_store, tensor_pred )
+           end if
+        end if
 
         !     STAGED (tensor readout): each rank summed its own atoms; add them up on
         !     rank 0, which is the only one that writes.

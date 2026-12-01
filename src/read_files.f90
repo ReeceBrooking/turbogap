@@ -2243,6 +2243,10 @@ contains
       character*64 :: tensor_string
       character*8, allocatable :: tensor_species(:)
       logical :: tensor_logical
+!   STAGED (bond model)
+      integer :: n_site_bond, bond_type, n_bond
+      character*1024 :: bond_file_desc, bond_file_alphas
+      real*8, allocatable :: bond_Qs(:, :)
 
 !   Output variables
       real*8, intent(out) :: rcut_max
@@ -2281,6 +2285,7 @@ contains
       n_distance_2b = 0
       n_angle_3b = 0
       n_core_pot = 0
+      n_site_bond = 0
       rcut_max = 0.d0
       iostatus = 0
       do while (iostatus == 0)
@@ -2303,10 +2308,17 @@ contains
                n_angle_3b = n_angle_3b + 1
             else if (keyword == "core_pot") then
                n_core_pot = n_core_pot + 1
+!         STAGED (bond model): counted like the other block types
+            else if (keyword == "site_bond") then
+               n_site_bond = n_site_bond + 1
             end if
          end if
       end do
 !   Allocate the variables
+!   STAGED (bond model): the blocks live inside readout (types.f90)
+      if (n_site_bond > 0) then
+         allocate (readout%bond(1:n_site_bond))
+      end if
       if (n_soap_turbo > 0) then
          allocate (soap_turbo_hypers(1:n_soap_turbo))
       end if
@@ -2830,8 +2842,8 @@ contains
                   else if (keyword == "cutoff_function") then
                      backspace (10)
                      read (10, *, iostat=iostatus) cjunk, cjunk, tensor_string
-                     if (tensor_string /= "cosine") then
-                        write (*, *) "ERROR: tensor_readout cutoff_function must be cosine, got ", trim(tensor_string)
+                     if (tensor_string /= "cosine2") then
+                        write (*, *) "ERROR: tensor_readout cutoff_function must be cosine2, got ", trim(tensor_string)
                         stop
                      end if
                   else if (keyword == "species_pairs") then
@@ -2867,6 +2879,83 @@ contains
                call get_readout_sizes(readout, size(params%species_types))
                if (readout%rcut > rcut_max) then
                   rcut_max = readout%rcut
+               end if
+!       STAGED (bond model): one block per bond type (centre species, neighbour
+!       species). It must come after the tensor_readout block. The sparse file has
+!       one sparse bond per column: [ bond descriptor | SOAP_i | SOAP_j ].
+            else if (keyword == "site_bond") then
+               if (.not. readout%is_tensor) then
+                  write (*, *) "ERROR: a site_bond block needs a tensor_readout block before it"
+                  stop
+               end if
+               readout%n_bond_blocks = readout%n_bond_blocks + 1
+               n = readout%n_bond_blocks
+               n_species = size(params%species_types)
+               bond_type = 0
+               n_bond = 0
+               iostatus = 0
+               do while (keyword /= "gap_end" .and. iostatus == 0)
+                  read (10, *, iostat=iostatus) keyword
+                  if (keyword == "bond_type") then
+                     backspace (10)
+                     read (10, *, iostat=iostatus) cjunk, cjunk, bond_type
+                  else if (keyword == "rcut") then
+                     backspace (10)
+                     read (10, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%rcut
+                  else if (keyword == "n_bond") then
+                     backspace (10)
+                     read (10, *, iostat=iostatus) cjunk, cjunk, n_bond
+                  else if (keyword == "zeta") then
+                     backspace (10)
+                     read (10, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%zeta
+                  else if (keyword == "delta") then
+                     backspace (10)
+                     read (10, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%delta
+                  else if (keyword == "n_columns") then
+                     backspace (10)
+                     read (10, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%n_columns
+                  else if (keyword == "desc_sparse") then
+                     backspace (10)
+                     read (10, *, iostat=iostatus) cjunk, cjunk, bond_file_desc
+                  else if (keyword == "alphas_sparse") then
+                     backspace (10)
+                     read (10, *, iostat=iostatus) cjunk, cjunk, bond_file_alphas
+                  end if
+               end do
+!         bond_type = (t_i - 1)*n_species + t_j, the order the Python fit uses
+               if (bond_type < 1 .or. bond_type > n_species**2) then
+                  write (*, *) "ERROR: site_bond bond_type must be between 1 and n_species**2, got ", bond_type
+                  stop
+               end if
+               readout%bond(n)%central_species = (bond_type - 1)/n_species + 1
+               readout%bond(n)%neighbor_species = mod(bond_type - 1, n_species) + 1
+               if (n_bond /= bond_channels*bond_channels*n_species*(bond_lmax + 1)) then
+                  write (*, *) "ERROR: site_bond n_bond =", n_bond, " but this code builds bond descriptors of length", &
+                     bond_channels*bond_channels*n_species*(bond_lmax + 1)
+                  stop
+               end if
+               if (readout%bond(n)%n_columns /= readout%n_dim/3) then
+                  write (*, *) "ERROR: site_bond n_columns must be 1 for a dipole and 2 for a polarisability"
+                  stop
+               end if
+               call read_tensor_alphas_and_descriptors(bond_file_desc, bond_file_alphas, readout%bond(n)%n_columns, &
+                                                       readout%bond(n)%n_sparse, readout%bond(n)%alphas, bond_Qs)
+!         Split each column into its three parts; the two SOAP parts are equally long
+               i = (size(bond_Qs, 1) - n_bond)/2
+               if (i < 1 .or. n_bond + 2*i /= size(bond_Qs, 1)) then
+                  write (*, *) "ERROR: site_bond sparse file does not hold [bond | SOAP_i | SOAP_j]: ", trim(bond_file_desc)
+                  stop
+               end if
+               allocate (readout%bond(n)%Qb(1:n_bond, 1:readout%bond(n)%n_sparse))
+               allocate (readout%bond(n)%Qi(1:i, 1:readout%bond(n)%n_sparse))
+               allocate (readout%bond(n)%Qj(1:i, 1:readout%bond(n)%n_sparse))
+               readout%bond(n)%Qb = bond_Qs(1:n_bond, :)
+               readout%bond(n)%Qi = bond_Qs(n_bond + 1:n_bond + i, :)
+               readout%bond(n)%Qj = bond_Qs(n_bond + i + 1:n_bond + 2*i, :)
+               deallocate (bond_Qs)
+!         The neighbour list must reach the bond cutoff
+               if (readout%bond(n)%rcut > rcut_max) then
+                  rcut_max = readout%bond(n)%rcut
                end if
 !       distance_2b definitions here
             else if (keyword == "distance_2b") then

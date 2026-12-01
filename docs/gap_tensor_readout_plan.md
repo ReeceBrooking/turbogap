@@ -9,6 +9,10 @@ section numbers refer to it). The Python oracle is `gap_dipole.predict`.
 
 **Scope:** forward pass only. No forces, no derivatives, no fitting.
 
+**Models covered:** the two production models of guide section 1: SOAP site
+scalars on the one-hop bond basis (phases 1, 3, 4, 5) plus the two-ended bond
+model (phase 7). Phase 2 (2b and 3b site models) is no longer needed.
+
 ---
 
 ## 1. The idea in one paragraph
@@ -167,10 +171,65 @@ frames, serial and with 2–4 MPI ranks.
 
 ---
 
+### Phase 7 — Two-ended bond model (`site_bond` blocks)
+
+The current production models are SOAP site scalars plus the two-ended bond
+model (guide section 3.10). Phases 1 to 6 cover the SOAP part; this phase adds
+the bond part. **The plumbing is staged** (marked `STAGED (bond model)`); what
+is left is five routine bodies in `tensor_methods.f90`.
+
+What the bond model adds, in one paragraph: every ordered pair (i, j) within a
+longer cutoff (6.5 Å) is an entity of its own. It gets `K_b` scalars from a
+kernel that multiplies three dot products (its bond descriptor, the SOAP of
+atom i, the SOAP of atom j), and those scalars multiply the bond's own
+geometry. The result is added to the same frame total as the SOAP blocks.
+
+Staged, nothing to write:
+
+| Piece | Where |
+|---|---|
+| `bond_site_model` type; `readout%bond(:)`, `readout%n_bond_blocks`; `bond_channels`, `bond_lmax` | `src/types.f90` |
+| `site_bond` block reader; sparse file split into `Qb`, `Qi`, `Qj`; `rcut_max` raised to the bond cutoff | `src/read_files.f90` (`read_gap_hypers`) |
+| Broadcast of the bond blocks to the other ranks | `src/turbogap.f90`, after the `tensor_readout` broadcast |
+| `soap_store`: every atom's SOAP vector, filled per `soap_turbo` block | `src/gap_interface.f90` (`get_gap_soap`), allocated in `src/turbogap.f90` |
+| `mpi_allreduce` of `soap_store`, then the call that adds the bond blocks | `src/turbogap.f90`, after the `soap_turbo` loop |
+| Hand checks 7 to 11 | `src/tensor_test.f90` |
+
+Yours, in `tensor_methods.f90`, in this order:
+
+- [ ] 7. `legendre_polynomials`: `P_0 .. P_L` by recurrence.
+- [ ] 8. `get_bond_descriptors`: for one atom, the list of its bonds and one
+      unit vector of length `C_b·C_b·T·(L_b+1)` = 96 per bond.
+- [ ] 9. `get_bond_geometry`: for one bond, cutoff squared times the full bond
+      vector (dipole) or times `{I, û ûᵀ − I/3}` (polarisability).
+- [ ] 10. `get_bond_scalars`: the three-factor kernel and the product with α.
+- [ ] 11. `add_bond_blocks`: the routine the main program calls. Loops over
+      the rank's atoms and the blocks, picks each block's bonds by species,
+      and adds scalars times geometry to the frame total using 8, 9 and 10.
+
+**Check:** `make && bin/tensor_test` passes checks 7 to 11. Then export a
+production model from the TNEP repo (`python gap_dipole.py dipole` or `pol`,
+which writes `GAP/gap_files/<target>.gap`) and compare μ / χ on a few frames
+with `gap_dipole.predict`, serial and with 2–4 MPI ranks.
+
+Things that will bite:
+
+- The bond cutoff (6.5 Å) is longer than the readout cutoff. Routines 8 and 9
+  take it as an argument; do not use `readout%rcut` there.
+- The bond geometry uses the **full** bond vector for the dipole and the
+  cutoff **squared**, unlike routine 4.
+- The sum in the bond descriptor runs over the atom's other bonds within the
+  bond cutoff, about 110 per atom in water, so routine 8 is a double loop over
+  about 110² pairs per atom. It is the expensive part of the bond model.
+- Sign: the bond vector is used as stored (`r_j − r_i`), like routine 4. The
+  fitting code uses the same convention, so there is nothing to flip.
+
 ## 7. Out of scope
 
 Forces and derivatives, the Ewald field channel, the other radial families
-(Gaussian, Bessel, screened, plain Chebyshev), the 3b dipole kernel, and any
+(Gaussian, Bessel, screened, plain Chebyshev), the 3b dipole kernel, the 2b and
+3b site models and the second SOAP scale (phase 2; they belonged to the
+previous production models and are no longer needed), and any
 performance work beyond a compiled triplet loop. The descriptor dominates the
 cost (guide section 7), so nothing here needs optimising first.
 

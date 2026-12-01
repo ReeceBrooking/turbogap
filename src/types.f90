@@ -35,6 +35,27 @@ module types
    ! so named integer constants play that role. Compare against the names.
    integer, parameter :: model_energy = 0, model_dipole = 1, model_polarisability = 2
 
+   ! STAGED (bond model): resolution of the bond descriptor. Fixed numbers, the
+   ! same as BOND_CHANNELS and BOND_LMAX in the Python (gap_models.py).
+   integer, parameter :: bond_channels = 4, bond_lmax = 2
+
+   ! STAGED (bond model): one "site_bond" block of the .gap file. A block holds
+   ! the sparse BONDS of one bond type: centre species t_i, neighbour species t_j.
+   ! A sparse bond m is three unit vectors (its bond descriptor and the SOAP
+   ! vectors of its two end atoms), one column of each array below.
+   type bond_site_model
+      integer :: central_species = 0   ! t_i, 1..n_species
+      integer :: neighbor_species = 0  ! t_j, 1..n_species
+      integer :: n_sparse = 0          ! M
+      integer :: n_columns = 0         ! K_b: 1 (dipole) or 2 (polarisability)
+      real*8  :: rcut = 0.d0           ! bond cutoff (longer than the readout's)
+      real*8  :: delta = 0.d0, zeta = 0.d0
+      real*8, allocatable :: Qb(:, :)      ! (1:n_bond, 1:M) bond descriptors
+      real*8, allocatable :: Qi(:, :)      ! (1:n_soap, 1:M) SOAP of the centre atom
+      real*8, allocatable :: Qj(:, :)      ! (1:n_soap, 1:M) SOAP of the neighbour
+      real*8, allocatable :: alphas(:, :)  ! (1:K_b, 1:M)
+   end type bond_site_model
+
    ! STAGED (tensor readout): the "tensor_readout" block of the .gap file.
    ! Defaults describe an ordinary energy GAP, which has no such block.
    type tensor_readout
@@ -47,6 +68,10 @@ module types
       integer :: n_dim = 0             ! D: 3 (dipole) or 6 (polarisability)
       integer :: n_cross = 0           ! K1 = C_x * n_species
       integer :: n_columns = 0         ! K: columns of v_i
+      ! STAGED (bond model): the site_bond blocks, kept here so that they travel
+      ! with the readout. n_bond_blocks = 0 for a model without them.
+      integer :: n_bond_blocks = 0
+      type(bond_site_model), allocatable :: bond(:)
    end type tensor_readout
 
    ! GAP+descriptor data structure for SOAP
