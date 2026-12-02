@@ -53,14 +53,15 @@ program tensor_test
 
 ! 2. Cutoff --------------------------------------------------------------------
   call check_real("2. cutoff at r = 0", [cosine_cutoff(0.d0, 4.d0)], [1.d0])
-  call check_real("2. cutoff at r = rcut/2", [cosine_cutoff(2.d0, 4.d0)], [0.5d0])
+! cosine_cutoff returns the SQUARED cosine: (0.5)**2 at half the cutoff
+  call check_real("2. cutoff at r = rcut/2", [cosine_cutoff(2.d0, 4.d0)], [0.25d0])
   call check_real("2. cutoff at r = rcut", [cosine_cutoff(4.d0, 4.d0)], [0.d0])
 
 ! 3. Radial basis --------------------------------------------------------------
-! x = 2*(0.5 - 1)**2 - 1 = -0.5, so T_0, T_1, T_2 = 1, -0.5, -0.5; cutoff = 0.5,
-! squared = 0.25
+! x = 2*(0.5 - 1)**2 - 1 = -0.5, so T_0, T_1, T_2 = 1, -0.5, -0.5; the cutoff
+! function returns 0.25 (squared cosine)
   call radial_basis(2.d0, 4.d0, 3, radial)
-  call check_real("3. radial basis, 3 channels (squared cutoff)", radial, [0.25d0, -0.125d0, -0.125d0])
+  call check_real("3. radial basis, 3 channels", radial, [0.25d0, -0.125d0, -0.125d0])
 
 ! 4. Geometry, dipole ----------------------------------------------------------
 ! C = 2, T = 2, so K = 4. The neighbour is species 2: only columns 2 and 4 are
@@ -157,7 +158,7 @@ program tensor_test
   call check_real("8. bond descriptors: the two bonds are equivalent", b(:, 2), b(:, 1))
 
 ! 9. Bond geometry -------------------------------------------------------------
-! r = 2 along +x, rcut = 4: cutoff = 0.5, squared = 0.25.
+! r = 2 along +x, rcut = 4: the cutoff function returns 0.25.
   call get_bond_geometry(2.d0, [2.d0, 0.d0, 0.d0], 4.d0, model_dipole, g1)
   call check_real("9. bond geometry, dipole (full vector)", g1(:, 1), [0.5d0, 0.d0, 0.d0])
   call get_bond_geometry(2.d0, [2.d0, 0.d0, 0.d0], 4.d0, model_polarisability, g2)

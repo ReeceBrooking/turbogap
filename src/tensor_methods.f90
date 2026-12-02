@@ -63,7 +63,12 @@ module tensor_methods
 
 
 !**************************************************************************
-! 2. Cosine cutoff: 1 at r = 0, falling smoothly to 0 at r = rcut.
+! 2. Cutoff function: 1 at r = 0, falling smoothly to 0 at r = rcut.
+!
+!    Returns the SQUARED cosine, ((1 + cos(pi*r/rcut))/2)**2, which is what the
+!    models are fitted with (cutoff_function = "cosine2"). All cutoff logic
+!    lives here: callers use the value as returned and never square it again,
+!    so another cutoff shape can be added later in this one place.
 !
 !    A function, not a subroutine, because it returns one number and is used
 !    inside expressions.
@@ -81,6 +86,7 @@ module tensor_methods
 !   YOUR CODE
     pi = dacos(-1.d0)
     fcut = 0.5d0*(1.d0 + dcos((pi * r) / rcut))
+    fcut = fcut**2
 !   END YOUR CODE
 
   end function
@@ -90,10 +96,10 @@ module tensor_methods
 
 
 !**************************************************************************
-! 3. Radial basis for ONE pair: warped Chebyshev polynomials times the SQUARED
-!    cutoff (the models are fitted with cutoff_function = "cosine2").
+! 3. Radial basis for ONE pair: warped Chebyshev polynomials times the cutoff.
 !
-!    radial(n) = T_{n-1}(x) * cosine_cutoff(r, rcut)**2,   x = 2*(r/rcut - 1)**2 - 1
+!    radial(n) = T_{n-1}(x) * cosine_cutoff(r, rcut),   x = 2*(r/rcut - 1)**2 - 1
+!    (cosine_cutoff already returns the squared cosine; do not square it here)
 !
 !    Called per neighbour (not for all neighbours at once): nothing is stored,
 !    and the caller slices the first C_x channels for the cross group.
@@ -272,9 +278,20 @@ module tensor_methods
 !   Output variables
     real*8, intent(out) :: site_scalars(:, :)
 !   Internal variables
+    integer :: n_sites, n_sparse, n_soap, n_cols
+    real*8, allocatable :: Kmat(:, :)
 
 !   YOUR CODE
+    ! Loop over each atom with its own column. Loop over m representative points.
     site_scalars = 0.d0
+    n_soap = size(soap, 1)
+    n_sites = size(soap, 2)
+    n_sparse = size(Qs, 2)
+    n_cols = size(alphas, 1)
+    allocate(Kmat(1:n_sites, 1:n_sparse))
+    call dgemm("t", "n", n_sites, n_sparse, n_soap, 1.d0, soap, n_soap, Qs, n_soap, 0.d0, Kmat, n_sites)
+    Kmat = Kmat**nint(zeta)
+    call dgemm("n", "t", n_sites, n_cols, n_sparse,  delta**2, Kmat, n_sites, alphas, n_cols, 0.d0, site_scalars, n_sites)
 !   END YOUR CODE
 
   end subroutine
@@ -389,7 +406,8 @@ module tensor_methods
 !**************************************************************************
 ! 9. Geometry of ONE bond: what its scalars are multiplied by.
 !
-!    f = cosine_cutoff(r, rcut)**2     (squared: smooth at the long cutoff)
+!    f = cosine_cutoff(r, rcut)        (already the squared cosine: smooth at
+!                                       the long cutoff; do not square it again)
 !
 !    dipole          g(1:3, 1) = f * xyz              the FULL bond vector, not the
 !                                                     unit vector; sign as stored
