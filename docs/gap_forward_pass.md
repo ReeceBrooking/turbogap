@@ -191,10 +191,14 @@ SOAP vectors of 3.6 of the two end atoms:
 
 **Geometry and readout**, with `f = f_c(r_ij)` at `r_b` (the same squared cosine as 3.2):
 
-    dipole (K_b = 1):          g_ij = f · d_ij                       FULL bond vector, not û
+    dipole (K_b = 1):          g_ij = f · û_ij                       unit vector (see note)
     polarisability (K_b = 2):  g_ij = f · { I,  û û^T − I/3 }        Voigt
 
     y  +=  Σ_ij Σ_k s_ij[k] · g_ij[:, k]
+
+Note (2026-12-02): the TurboGAP port uses the unit vector `û_ij` for the bond dipole, like
+the rest of the readout. When this section was written the Python used the full `d_ij`; the
+fit must use `û_ij` for exported bond models to match.
 
 Reference: `gap_models.bond_entities` (descriptor, types, geometry), `gap_dipole._gram` (kernel).
 

@@ -188,7 +188,7 @@ Staged, nothing to write:
 
 | Piece | Where |
 |---|---|
-| `bond_site_model` type; `readout%bond(:)`, `readout%n_bond_blocks`; `bond_channels`, `bond_lmax` | `src/types.f90` |
+| `bond_site_model` type; `readout%bond(:)`, `readout%n_bond_blocks`, `readout%bond_channels` (read from the model); `bond_lmax` | `src/types.f90` |
 | `site_bond` block reader; sparse file split into `Qb`, `Qi`, `Qj`; `rcut_max` raised to the bond cutoff | `src/read_files.f90` (`read_gap_hypers`) |
 | Broadcast of the bond blocks to the other ranks | `src/turbogap.f90`, after the `tensor_readout` broadcast |
 | `soap_store`: every atom's SOAP vector, filled per `soap_turbo` block | `src/gap_interface.f90` (`get_gap_soap`), allocated in `src/turbogap.f90` |
@@ -200,7 +200,7 @@ Yours, in `tensor_methods.f90`, in this order:
 - [ ] 7. `legendre_polynomials`: `P_0 .. P_L` by recurrence.
 - [ ] 8. `get_bond_descriptors`: for one atom, the list of its bonds and one
       unit vector of length `C_b·C_b·T·(L_b+1)` = 96 per bond.
-- [ ] 9. `get_bond_geometry`: for one bond, cutoff squared times the full bond
+- [ ] 9. `get_bond_geometry`: for one bond, cutoff squared times the unit bond
       vector (dipole) or times `{I, û ûᵀ − I/3}` (polarisability).
 - [ ] 10. `get_bond_scalars`: the three-factor kernel and the product with α.
 - [ ] 11. `add_bond_blocks`: the routine the main program calls. Loops over

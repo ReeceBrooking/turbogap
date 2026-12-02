@@ -50,7 +50,9 @@ SOAP site models, plus the two-ended bond model (`site_bond` blocks, section
 
 Hard-coded for now:
 
-- bond vector: unit vector `û = d/|d|` everywhere;
+- bond vector: unit vector `û = d/|d|` everywhere, including the dipole of the
+  bond model of section 11. The bond models must be fitted to match (the
+  Python used the full vector there when forward-pass guide 3.10 was written);
 - cutoff function: cosine squared, `f_c = ((1 + cos(π r / r_c)) / 2)²`;
 - radial family: warped Chebyshev (guide 3.2);
 - species-pair columns: on.
@@ -930,13 +932,15 @@ the five routine bodies is staged, marked `STAGED (bond model)`.
 
 ### 11.3 The five routines, in Fortran indexing
 
-All sizes: `C_b = bond_channels = 4`, `L_b = bond_lmax = 2` (parameters in
-`types.f90`), `T = n_species`.
+All sizes: `C_b = readout%bond_channels`, read from the `bond_channels`
+keyword of the `tensor_readout` block (4 in the current models) and passed to
+routine 8 as its `n_channels` argument; `L_b = bond_lmax = 2` (a parameter in
+`types.f90`); `T = n_species`.
 
-**7. `legendre_polynomials(x, l_max, P)`**: `P(0:l_max)`.
+**7. `legendre_polynomials(x, l_max, P)`**: `P(1:l_max + 1)`, with `P(l + 1)` holding `P_l`.
 Python: `gap_models.legendre`.
 
-**8. `get_bond_descriptors(rjs, xyz, neighbor_species, n_species, rcut, n_bonds, bond_entry, b)`**
+**8. `get_bond_descriptors(rjs, xyz, neighbor_species, n_species, rcut, n_channels, n_bonds, bond_entry, b)`**
 for ONE atom. The inputs are that atom's slice of the pair arrays, entry 1
 being the atom itself. A bond is every other entry with `rjs(k) < rcut`.
 
@@ -949,9 +953,9 @@ zero). `bond_entry(j)` is the position of bond j in the slice.
 Python: `gap_models.bond_entities` (the lines building `w`, `A` and `b`).
 
 **9. `get_bond_geometry(r, xyz, rcut, model_type, g)`** for ONE bond, with
-`f = cosine_cutoff(r, rcut)**2`:
+`f = cosine_cutoff(r, rcut)` (which already returns the squared cosine):
 
-    dipole           g(1:3, 1) = f · xyz                 (full vector, as stored)
+    dipole           g(1:3, 1) = f · û                   (unit vector, sign as stored)
     polarisability   g(1:6, 1) = f · (1, 1, 1, 0, 0, 0)
                      g(1:6, 2) = f · (û ûᵀ − I/3)         Voigt xx yy zz xy yz zx
 
