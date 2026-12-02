@@ -1911,7 +1911,7 @@ end if
            if( i_end >= i_beg )then
               call add_bond_blocks( n_neigh(i_beg:i_end), neighbors_list(j_beg:j_end), rjs(j_beg:j_end), &
                    xyz(1:3, j_beg:j_end), neighbor_species(j_beg:j_end), n_sites, n_species, readout, &
-                   soap_store, tensor_pred )
+                   soap_store, tensor_pred(1:readout%n_dim) )
            end if
         end if
 
