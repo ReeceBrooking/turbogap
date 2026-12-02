@@ -551,6 +551,7 @@ program turbogap
      call mpi_bcast(readout%rcut, 1, MPI_DOUBLE_PRECISION, 0, MPI_COMM_WORLD, ierr)
      call mpi_bcast(readout%n_channels, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, ierr)
      call mpi_bcast(readout%cross_channels, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, ierr)
+     call mpi_bcast(readout%bond_channels, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, ierr)
      readout%is_tensor = (readout%model_type /= model_energy)
      if( readout%is_tensor )then
         call get_readout_sizes(readout, n_species)

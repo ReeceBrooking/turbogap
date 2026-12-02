@@ -2821,6 +2821,11 @@ contains
                   else if (keyword == "cross_channels") then
                      backspace (10)
                      read (10, *, iostat=iostatus) cjunk, cjunk, readout%cross_channels
+!             STAGED (bond model): radial channels of the bond descriptor, read
+!             the same way as cross_channels; only needed with site_bond blocks
+                  else if (keyword == "bond_channels") then
+                     backspace (10)
+                     read (10, *, iostat=iostatus) cjunk, cjunk, readout%bond_channels
 !             The remaining keywords are hard-coded choices: parsed only to refuse
 !             a model that was fitted with something else.
                   else if (keyword == "species") then
@@ -2929,9 +2934,13 @@ contains
                end if
                readout%bond(n)%central_species = (bond_type - 1)/n_species + 1
                readout%bond(n)%neighbor_species = mod(bond_type - 1, n_species) + 1
-               if (n_bond /= bond_channels*bond_channels*n_species*(bond_lmax + 1)) then
-                  write (*, *) "ERROR: site_bond n_bond =", n_bond, " but this code builds bond descriptors of length", &
-                     bond_channels*bond_channels*n_species*(bond_lmax + 1)
+               if (readout%bond_channels < 1) then
+                  write (*, *) "ERROR: site_bond blocks need bond_channels >= 1 in the tensor_readout block"
+                  stop
+               end if
+               if (n_bond /= readout%bond_channels**2*n_species*(bond_lmax + 1)) then
+                  write (*, *) "ERROR: site_bond n_bond =", n_bond, " but bond_channels =", readout%bond_channels, &
+                     " gives bond descriptors of length", readout%bond_channels**2*n_species*(bond_lmax + 1)
                   stop
                end if
                if (readout%bond(n)%n_columns /= readout%n_dim/3) then

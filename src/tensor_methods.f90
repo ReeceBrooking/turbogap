@@ -325,7 +325,10 @@ module tensor_methods
 !   END YOUR CODE
 
   end subroutine
-!**************************************************************************
+!**************************************************************************'
+
+
+
 
 !**************************************************************************
 ! 7. Legendre polynomials P_0 .. P_lmax at one point x (x = cos of an angle).
@@ -379,7 +382,8 @@ module tensor_methods
 !                                 (sum over bonds k whose neighbour is species t)
 !
 !      index = (a - 1)*C*T*(L + 1) + ((c - 1)*T + (t - 1))*(L + 1) + l + 1
-!      a, c = 1 .. C     radial channels, C = bond_channels   (types.f90)
+!      a, c = 1 .. C     radial channels, C = n_channels (argument: the model's
+!                        bond_channels, passed in by the caller)
 !      t    = 1 .. T     species of neighbour k, T = n_species
 !      l    = 0 .. L     Legendre order, L = bond_lmax        (types.f90)
 !                        P_l is element l + 1 of routine 7's output
@@ -394,22 +398,61 @@ module tensor_methods
 !      bond_entry(1:n_bonds)   position k of each bond in the slice (2 .. n)
 !      b(:, 1:n_bonds)         the descriptors, in the same order
 !    Entries beyond n_bonds are not read by the caller.
-  subroutine get_bond_descriptors(rjs, xyz, neighbor_species, n_species, rcut, n_bonds, bond_entry, b)
+!    Local arrays that depend on C can be sized from the argument, e.g.
+!    radial(1:n_channels), as radial is sized from readout in routine 4.
+  subroutine get_bond_descriptors(rjs, xyz, neighbor_species, n_species, rcut, n_channels, n_bonds, bond_entry, b)
 
     implicit none
 
 !   Input variables
     real*8, intent(in) :: rjs(:), xyz(:, :), rcut
-    integer, intent(in) :: neighbor_species(:), n_species
+    integer, intent(in) :: neighbor_species(:), n_species, n_channels
 !   Output variables
     integer, intent(out) :: n_bonds, bond_entry(:)
     real*8, intent(out) :: b(:, :)
 !   Internal variables
-
+    real*8 :: radial(1:n_channels), cos_jik, P(1:bond_lmax+1), A(n_channels, n_species, bond_lmax+1), norm
+    integer :: j, k, jb, l, jch, kch, kt, idx
+    
 !   YOUR CODE
     n_bonds = 0
     bond_entry = 0
     b = 0.d0
+    do j = 2, size(rjs)
+        if( rjs(j) < rcut)then
+            n_bonds = n_bonds + 1
+            bond_entry(n_bonds) = j
+        end if
+    end do
+    do jb = 1, n_bonds
+        A = 0.d0
+        do k = 1, n_bonds
+            if( bond_entry(jb) == bond_entry(k) )cycle
+            call radial_basis(rjs(bond_entry(k)), rcut, n_channels, radial)
+            cos_jik = dot_product(xyz(:, bond_entry(jb)), xyz(:, bond_entry(k))) / (rjs(bond_entry(jb)) * rjs(bond_entry(k)))
+            cos_jik = max(-1.d0, min(1.d0, cos_jik))
+            call legendre_polynomials(cos_jik, bond_lmax, P)
+            do l = 1, bond_lmax + 1
+                A(:, neighbor_species(bond_entry(k)), l) = A(:, neighbor_species(bond_entry(k)), l) + radial(:) * P(l)
+            end do
+        end do
+        call radial_basis(rjs(bond_entry(jb)), rcut, n_channels, radial)
+        idx = 0
+        do jch = 1, n_channels
+            do kch = 1, n_channels
+                do kt = 1, n_species
+                    do l = 1, bond_lmax+1
+                        idx = idx + 1
+                        b(idx, jb) = radial(jch) * A(kch, kt, l)
+                    end do
+                end do
+            end do
+        end do
+        norm = dsqrt(dot_product(b(:, jb), b(:, jb)))
+        if( norm > 0.d0)then
+            b(:, jb) = b(:, jb) / norm
+        end if
+    end do
 !   END YOUR CODE
 
   end subroutine
@@ -515,7 +558,8 @@ module tensor_methods
 !           . for each kept bond: its geometry g(1:D, 1:K_b) from routine 9,
 !             then  tensor = tensor + sum_k g(:, k) * t(k, bond)
 !     K_b = D/3 (1 for a dipole, 2 for a polarisability); D = readout%n_dim.
-!     The bond descriptor has bond_channels**2 * n_species * (bond_lmax + 1) entries.
+!     The bond descriptor has C**2 * n_species * (bond_lmax + 1) entries, with
+!     C = readout%bond_channels: pass that to routine 8 as its n_channels.
 !
 !     Things to watch: where atom i's entries start in the arrays (a running
 !     offset, as k is in routine 4); an atom can have no bond of a block's

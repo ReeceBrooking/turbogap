@@ -35,9 +35,11 @@ module types
    ! so named integer constants play that role. Compare against the names.
    integer, parameter :: model_energy = 0, model_dipole = 1, model_polarisability = 2
 
-   ! STAGED (bond model): resolution of the bond descriptor. Fixed numbers, the
-   ! same as BOND_CHANNELS and BOND_LMAX in the Python (gap_models.py).
-   integer, parameter :: bond_channels = 4, bond_lmax = 2
+   ! STAGED (bond model): Legendre order of the bond descriptor. A fixed number,
+   ! the same as BOND_LMAX in the Python (gap_models.py). The number of radial
+   ! channels is NOT fixed: it is read from the model file (bond_channels in the
+   ! tensor_readout type below).
+   integer, parameter :: bond_lmax = 2
 
    ! STAGED (bond model): one "site_bond" block of the .gap file. A block holds
    ! the sparse BONDS of one bond type: centre species t_i, neighbour species t_j.
@@ -64,6 +66,7 @@ module types
       real*8  :: rcut = 0.d0           ! r_c of the readout
       integer :: n_channels = 0        ! C
       integer :: cross_channels = 0    ! C_x
+      integer :: bond_channels = 0     ! C_b: radial channels of the bond descriptor
       ! Derived by get_readout_sizes (tensor_methods.f90), never set by hand:
       integer :: n_dim = 0             ! D: 3 (dipole) or 6 (polarisability)
       integer :: n_cross = 0           ! K1 = C_x * n_species

@@ -144,7 +144,7 @@ program tensor_test
 ! Before normalising, entry (a, c, t=2, l) = R_a * R_c * P_l and the t = 1
 ! entries are zero. Normalising removes the overall factor, so the expected
 ! numbers below are written with R/0.5: squared length 0.625 * 0.625 * 1.25.
-  call get_bond_descriptors(nb_rjs, nb_xyz, nb_species, 2, 4.d0, n_bonds, bond_entry, b)
+  call get_bond_descriptors(nb_rjs, nb_xyz, nb_species, 2, 4.d0, 4, n_bonds, bond_entry, b)
   call check_int("8. bond descriptors: number of bonds", n_bonds, 2)
   call check_int("8. bond descriptors: first bond is list entry", bond_entry(1), 2)
   call check_int("8. bond descriptors: second bond is list entry", bond_entry(2), 3)
@@ -194,6 +194,7 @@ program tensor_test
   readout%model_type = model_dipole
   readout%n_dim = 3
   readout%n_bond_blocks = 1
+  readout%bond_channels = 4
   allocate( readout%bond(1:1) )
   readout%bond(1)%central_species = 1
   readout%bond(1)%neighbor_species = 2
@@ -204,7 +205,7 @@ program tensor_test
   readout%bond(1)%zeta = 2.d0
   allocate( readout%bond(1)%Qb(1:96, 1:1), readout%bond(1)%Qi(1:2, 1:1), readout%bond(1)%Qj(1:2, 1:1), &
             readout%bond(1)%alphas(1:1, 1:1) )
-  call get_bond_descriptors(nb_rjs, nb_xyz, nb_species, 2, 4.d0, n_bonds, bond_entry, b)
+  call get_bond_descriptors(nb_rjs, nb_xyz, nb_species, 2, 4.d0, 4, n_bonds, bond_entry, b)
   readout%bond(1)%Qb(:, 1) = b(:, 1)
   readout%bond(1)%Qi(:, 1) = [1.d0, 0.d0]
   readout%bond(1)%Qj(:, 1) = [0.d0, 1.d0]
