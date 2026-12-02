@@ -601,9 +601,43 @@ module tensor_methods
 !   In/out variables
     real*8, intent(inout) :: tensor(:)
 !   Internal variables
+    integer :: i, ib, m, jb, k, off, n, n_bonds, n_max
+    integer, allocatable :: bond_entry(:), keep(:)
+    real*8, allocatable :: b(:, :), t(:, :)
+    real*8 :: g(1:readout%n_dim, 1:readout%n_dim/3)
 
 !   YOUR CODE
-!   (nothing: adding zero leaves the running total unchanged)
+    if( readout%n_bond_blocks == 0 )return
+!   Sized once for the atom with the most neighbours, instead of once per atom
+    n_max = maxval(n_neigh)
+    allocate( bond_entry(1:n_max) )
+    allocate( b(1:readout%bond_channels**2 * n_species * (bond_lmax + 1), 1:n_max) )
+    allocate( t(1:size(g, 2), 1:n_max) )
+
+    off = 0
+    do i = 1, size(n_neigh)
+        n = n_neigh(i)
+!       Atom i owns entries off+1 .. off+n; entry off+1 is the atom itself
+        call get_bond_descriptors(rjs(off+1:off+n), xyz(:, off+1:off+n), neighbor_species(off+1:off+n), n_species, &
+                                  readout%bond(1)%rcut, readout%bond_channels, n_bonds, bond_entry, b)
+        do ib = 1, readout%n_bond_blocks
+            associate( blk => readout%bond(ib) )
+            if( blk%central_species /= neighbor_species(off+1) )cycle
+!           keep = which of this atom's bonds (1 .. n_bonds) end on the block's neighbour species
+            keep = pack([(jb, jb = 1, n_bonds)], neighbor_species(off + bond_entry(1:n_bonds)) == blk%neighbor_species)
+            call get_bond_scalars(b(:, keep), &
+                                  soap_store(:, modulo(neighbors_list(off+1) - 1, n_total_sites) + 1), &
+                                  soap_store(:, modulo(neighbors_list(off + bond_entry(keep)) - 1, n_total_sites) + 1), &
+                                  blk%Qb, blk%Qi, blk%Qj, blk%alphas, blk%delta, blk%zeta, t(:, 1:size(keep)))
+            do m = 1, size(keep)
+                k = off + bond_entry(keep(m))
+                call get_bond_geometry(rjs(k), xyz(:, k), blk%rcut, readout%model_type, g)
+                tensor = tensor + matmul(g, t(:, m))
+            end do
+            end associate
+        end do
+        off = off + n
+    end do
 !   END YOUR CODE
 
   end subroutine
