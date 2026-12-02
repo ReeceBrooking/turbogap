@@ -160,7 +160,7 @@ program tensor_test
 ! 9. Bond geometry -------------------------------------------------------------
 ! r = 2 along +x, rcut = 4: the cutoff function returns 0.25.
   call get_bond_geometry(2.d0, [2.d0, 0.d0, 0.d0], 4.d0, model_dipole, g1)
-  call check_real("9. bond geometry, dipole (full vector)", g1(:, 1), [0.5d0, 0.d0, 0.d0])
+  call check_real("9. bond geometry, dipole (unit vector)", g1(:, 1), [0.25d0, 0.d0, 0.d0])
   call get_bond_geometry(2.d0, [2.d0, 0.d0, 0.d0], 4.d0, model_polarisability, g2)
   call check_real("9. bond geometry, pol isotropic", g2(:, 1), 0.25d0*[1.d0, 1.d0, 1.d0, 0.d0, 0.d0, 0.d0])
   call check_real("9. bond geometry, pol traceless", g2(:, 2), &
@@ -190,7 +190,8 @@ program tensor_test
 ! neighbour species 2, one sparse bond that is exactly the bonds of this atom
 ! (their descriptor from routine 8, centre SOAP (1,0), neighbour SOAP (0,1)).
 ! Both bonds then have kernel 1, so t = delta**2 * alpha = 2 for each, and
-! tensor = 2 * 0.25 * ( (2,0,0) + (0,2,0) ) = (1, 1, 0), added to (1, 1, 1).
+! tensor = 2 * 0.25 * ( (1,0,0) + (0,1,0) ) = (0.5, 0.5, 0), added to (1, 1, 1).
+! (unit bond vectors: both bonds have length 2, which does not enter)
   readout%model_type = model_dipole
   readout%n_dim = 3
   readout%n_bond_blocks = 1
@@ -215,7 +216,7 @@ program tensor_test
   soap_store(:, 3) = [0.d0, 1.d0]
   tensor = 1.d0
   call add_bond_blocks(nb_n_neigh, nb_list, nb_rjs, nb_xyz, nb_species, 3, 2, readout, soap_store, tensor)
-  call check_real("11. bond blocks, whole (needs 8, 9 and 10)", tensor, [2.d0, 2.d0, 1.d0])
+  call check_real("11. bond blocks, whole (needs 8, 9 and 10)", tensor, [1.5d0, 1.5d0, 1.d0])
 
   write(*,*)
   if( n_failed == 0 )then

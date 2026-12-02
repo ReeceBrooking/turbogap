@@ -467,10 +467,12 @@ module tensor_methods
 !    f = cosine_cutoff(r, rcut)        (already the squared cosine: smooth at
 !                                       the long cutoff; do not square it again)
 !
-!    dipole          g(1:3, 1) = f * xyz              the FULL bond vector, not the
-!                                                     unit vector; sign as stored
+!    u = xyz / r, the UNIT bond vector, sign as stored. Unit vectors are used
+!    everywhere in this module, so the bond models must be fitted with them too.
+!
+!    dipole          g(1:3, 1) = f * u
 !    polarisability  g(1:6, 1) = f * (1, 1, 1, 0, 0, 0)
-!                    g(1:6, 2) = f * (u u^T - I/3)    u = xyz / r, Voigt order
+!                    g(1:6, 2) = f * (u u^T - I/3)    Voigt order
 !                                                     xx yy zz xy yz zx as in routine 4
 !
 !    g(1:D, 1:K_b): K_b = 1 for a dipole, 2 for a polarisability.
@@ -484,17 +486,18 @@ module tensor_methods
 !   Output variables
     real*8, intent(out) :: g(:, :)
 !   Internal variables
-    real*8 :: r_unit(1:3)
+    real*8 :: r_unit(1:3), cut
 
 !   YOUR CODE
     g = 0.d0
+    cut = cosine_cutoff(r, rcut)
+    r_unit(:) = xyz / r
     select case( model_type )
     case( model_dipole)
-        g(:, 1) = cosine_cutoff(r, rcut) * xyz
+        g(:, 1) = cut * r_unit(:)
     case( model_polarisability)
-        g(:, 1) = cosine_cutoff(r, rcut) * [1.d0, 1.d0, 1.d0, 0.d0, 0.d0, 0.d0]
-        r_unit(:) = xyz / r
-        g(:, 2) = cosine_cutoff(r, rcut) * [r_unit(1)**2 - 1.d0/3.d0, r_unit(2)**2 - 1.d0/3.d0, r_unit(3)**2 - 1.d0/3.d0, &
+        g(:, 1) = cut * [1.d0, 1.d0, 1.d0, 0.d0, 0.d0, 0.d0]
+        g(:, 2) = cut * [r_unit(1)**2 - 1.d0/3.d0, r_unit(2)**2 - 1.d0/3.d0, r_unit(3)**2 - 1.d0/3.d0, &
                         r_unit(1) * r_unit(2), r_unit(2) * r_unit(3), r_unit(1) * r_unit(3)]
     end select
 !   END YOUR CODE
@@ -529,9 +532,20 @@ module tensor_methods
 !   Output variables
     real*8, intent(out) :: t(:, :)
 !   Internal variables
+    real*8 :: dot_b, dot_i, dot_j
+    integer :: m, j, k
 
 !   YOUR CODE
     t = 0.d0
+    do m = 1, size(Qb, 2)
+        dot_i = dot_product(soap_i(:), Qi(:, m))
+        do j = 1, size(b, 2)
+            dot_b = dot_product(b(:, j), Qb(:, m))
+            dot_j = dot_product(soap_j(:, j), Qj(:, m))
+            t(:, j) = t(:, j) + ((dot_b * dot_i * dot_j) ** nint(zeta)) * alphas(:, m)
+        end do
+    end do
+    t(:, :) = t(:, :) * delta ** 2
 !   END YOUR CODE
 
   end subroutine
