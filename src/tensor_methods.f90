@@ -484,9 +484,19 @@ module tensor_methods
 !   Output variables
     real*8, intent(out) :: g(:, :)
 !   Internal variables
+    real*8 :: r_unit(1:3)
 
 !   YOUR CODE
     g = 0.d0
+    select case( model_type )
+    case( model_dipole)
+        g(:, 1) = cosine_cutoff(r, rcut) * xyz
+    case( model_polarisability)
+        g(:, 1) = cosine_cutoff(r, rcut) * [1.d0, 1.d0, 1.d0, 0.d0, 0.d0, 0.d0]
+        r_unit(:) = xyz / r
+        g(:, 2) = cosine_cutoff(r, rcut) * [r_unit(1)**2 - 1.d0/3.d0, r_unit(2)**2 - 1.d0/3.d0, r_unit(3)**2 - 1.d0/3.d0, &
+                        r_unit(1) * r_unit(2), r_unit(2) * r_unit(3), r_unit(1) * r_unit(3)]
+    end select
 !   END YOUR CODE
 
   end subroutine
