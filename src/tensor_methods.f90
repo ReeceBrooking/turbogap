@@ -316,9 +316,12 @@ module tensor_methods
 !   In/out variables
     real*8, intent(inout) :: tensor(:)
 !   Internal variables
+    integer :: i
 
 !   YOUR CODE
-!   (nothing: adding zero leaves the running total unchanged)
+    do i = 1, size(site_scalars, 1)
+        tensor = matmul(v(:, :, i), site_scalars(i, :)) + tensor
+    end do
 !   END YOUR CODE
 
   end subroutine
@@ -329,7 +332,8 @@ module tensor_methods
 !
 !      P_0 = 1,  P_1 = x,  (l + 1) P_{l+1} = (2l + 1) x P_l - l P_{l-1}
 !
-!    P is declared from index 0 so that P(l) is P_l.
+!    P is 1-based like every other array here, so the order is offset by one:
+!    P(l + 1) holds P_l, and P has l_max + 1 elements (P(1) = P_0, P(2) = P_1).
   subroutine legendre_polynomials(x, l_max, P)
 
     implicit none
@@ -338,11 +342,21 @@ module tensor_methods
     real*8, intent(in) :: x
     integer, intent(in) :: l_max
 !   Output variables
-    real*8, intent(out) :: P(0:l_max)
+    real*8, intent(out) :: P(1:l_max + 1)
 !   Internal variables
+    integer :: l
 
 !   YOUR CODE
     P = 0.d0
+    P(1) = 1.d0
+    if( l_max > 0)then
+        P(2) = x
+    end if
+    if( l_max > 1)then
+        do l = 2, l_max
+            P(l+1) = ((2*l - 1) * x * P(l) - (l - 1) * P(l-1)) / l 
+        end do
+    end if
 !   END YOUR CODE
 
   end subroutine
@@ -368,6 +382,7 @@ module tensor_methods
 !      a, c = 1 .. C     radial channels, C = bond_channels   (types.f90)
 !      t    = 1 .. T     species of neighbour k, T = n_species
 !      l    = 0 .. L     Legendre order, L = bond_lmax        (types.f90)
+!                        P_l is element l + 1 of routine 7's output
 !
 !    R is radial_basis (routine 3) at THIS rcut with C channels; cos theta_jik
 !    is the dot product of the two unit bond vectors (clamp it to [-1, 1]).

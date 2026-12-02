@@ -29,7 +29,7 @@ program tensor_test
   integer :: nb_species(1:3) = [1, 2, 2], n_bonds, bond_entry(1:3)
   real*8 :: nb_rjs(1:3) = [0.d0, 2.d0, 2.d0]
   real*8 :: nb_xyz(1:3, 1:3) = reshape([0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0, 0.d0, 2.d0, 0.d0], [3, 3])
-  real*8 :: legendre(0:2), b(1:96, 1:3), norm, g1(1:3, 1:1), g2(1:6, 1:2)
+  real*8 :: legendre(1:3), b(1:96, 1:3), norm, g1(1:3, 1:1), g2(1:6, 1:2)
   real*8 :: bb(1:2, 1:1), qi(1:2), qj(1:2, 1:1), Qb(1:2, 1:2), Qi2(1:2, 1:2), Qj2(1:2, 1:2), t(1:2, 1:1)
   integer :: nb_n_neigh(1:1) = [3], nb_list(1:3) = [1, 2, 3]
   real*8 :: soap_store(1:2, 1:3)
