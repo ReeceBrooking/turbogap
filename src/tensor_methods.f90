@@ -7,7 +7,15 @@
 ! under "Internal variables".
 !
 ! Routines 7 -> 11 are the two-ended bond model (site_bond blocks). Routine 11
-! is the one the main program calls; it uses 8, 9, 10a and 10.
+! is the one the driver calls; it uses 8, 9, 10a and 10.
+!
+! Routine 12 (get_tensor_soap) is the tensor counterpart of get_gap_soap
+! (gap_interface.f90): one soap_turbo block, one chunk of atoms. It is what
+! keeps the tensor model out of the energy code path.
+!
+! Who calls what: src/turbogap_tensor.f90 is the driver (MPI, the loop over
+! blocks, output). It calls routines 1, 4, 11 and 12; everything else here is
+! called from inside this module.
 !
 ! Suggested order: 1 -> 11. After each one run
 !     make && bin/tensor_test
@@ -19,6 +27,9 @@
 module tensor_methods
 
   use types
+#ifndef _GPU
+  use soap_turbo_desc, only: get_soap, assign_species_multiplicity
+#endif
 
 ! SOAP kernels of one site_bond block, computed once per frame by routine 11
 ! (through routine 10a) and looked up for every bond:
@@ -865,6 +876,173 @@ module tensor_methods
         off = off + n
     end do
 !   END YOUR CODE
+
+  end subroutine
+!**************************************************************************
+
+!**************************************************************************
+! 12. One soap_turbo block of a tensor model, for one chunk of this rank's
+!     atoms: the tensor counterpart of get_gap_soap (gap_interface.f90).
+!
+!     What it does, in order:
+!       - pick the atoms of the chunk that this block describes (its central
+!         species) and, for each, the neighbours inside the block's cutoff
+!       - their SOAP vectors: get_soap (soap_turbo), no derivatives
+!       - site scalars and contraction with the readout geometry: routines 5, 6
+!       - if the model has bond blocks, keep the SOAP vectors in soap_store
+!
+!     hyper                 the block (type soap_turbo, types.f90): descriptor
+!                           settings, Qs, alphas_tensor, delta, zeta
+!     n_total_sites         atoms in the unit cell
+!     n_neigh0(i)           entries of chunk atom i, the first being the atom itself
+!     neighbors_list0(k)    SUPERCELL atom id of entry k (see routine 11)
+!     rjs0, thetas0, phis0  distance and angles of entry k
+!     xyz_species(i)        element name of chunk atom i
+!     xyz_species_supercell element name of every atom of the supercell
+!     all_atoms, which_atom, indices, do_timing   passed on unchanged, as
+!                           get_gap_soap does
+!     v(1:D, 1:K, i)        readout geometry of chunk atom i (routine 4): the
+!                           caller passes its slice for this chunk
+!     tensor(1:D)           the running frame total: ADDED to
+!     soap_store(:, atom)   SOAP vector of every atom of the unit cell, filled
+!                           here for this chunk's atoms; unallocated when the
+!                           model has no bond blocks
+!
+!     The selection of atoms and pairs follows get_gap_soap line by line, so
+!     that both give get_soap the same input. What is left out is everything a
+!     tensor model does not have: derivatives, energies, local properties.
+  subroutine get_tensor_soap(hyper, n_total_sites, n_neigh0, neighbors_list0, rjs0, thetas0, phis0, &
+                             xyz_species, xyz_species_supercell, all_atoms, which_atom, indices, do_timing, &
+                             v, tensor, soap_store)
+
+    implicit none
+
+!   Input variables
+    type(soap_turbo), intent(in) :: hyper
+    integer, intent(in) :: n_total_sites, n_neigh0(:), neighbors_list0(:), which_atom, indices(1:3)
+    real*8, intent(in) :: rjs0(:), thetas0(:), phis0(:), v(:, :, :)
+    character*8, intent(in) :: xyz_species(:), xyz_species_supercell(:)
+    logical, intent(in) :: all_atoms, do_timing
+!   In/out variables
+    real*8, intent(inout) :: tensor(:)
+    real*8, allocatable, intent(inout) :: soap_store(:, :)
+#ifndef _GPU
+!   Internal variables
+!   site(i), atom(i): position in the chunk and unit-cell atom id of the i-th
+!   atom that this block describes
+    integer, allocatable :: site(:), atom(:), n_neigh(:), species(:, :), species_multiplicity(:)
+    integer, allocatable :: species0(:, :), species_multiplicity0(:), species_multiplicity_supercell(:)
+    logical, allocatable :: mask(:, :), mask0(:, :)
+    real*8, allocatable :: rjs(:), thetas(:), phis(:), soap(:, :), soap_cart_der(:, :, :)
+    real*8, allocatable :: site_scalars(:, :), v_sites(:, :, :)
+    real*8 :: rcut_max
+    integer :: n_sites0, n_sites, n_atom_pairs, n_species, max_species_multiplicity
+    integer :: i, j, k, i2, j2, k2
+    logical :: wanted
+
+    n_sites0 = size(n_neigh0)
+    n_species = hyper%n_species
+
+!   A species can be listed more than once in a block; get_soap needs to know
+    max_species_multiplicity = 0
+    do i = 1, n_species
+        k = 1
+        do j = i + 1, n_species
+            if( hyper%species_types(i) == hyper%species_types(j) )k = k + 1
+        end do
+        max_species_multiplicity = max(max_species_multiplicity, k)
+    end do
+    call assign_species_multiplicity(max_species_multiplicity, hyper%species_types, xyz_species, &
+                                     xyz_species_supercell, n_species, all_atoms, which_atom, &
+                                     indices, n_neigh0, size(rjs0), neighbors_list0, mask0, &
+                                     species0, species_multiplicity0, species_multiplicity_supercell)
+
+!   First pass: count the atoms and pairs that are kept
+    rcut_max = maxval(hyper%rcut_hard)
+    n_sites = 0
+    n_atom_pairs = 0
+    k = 0
+    do i = 1, n_sites0
+        wanted = (species0(1, i) == hyper%central_species .or. hyper%central_species == 0)
+        if( wanted )n_sites = n_sites + 1
+        do j = 1, n_neigh0(i)
+            k = k + 1
+            if( .not. wanted )cycle
+            j2 = modulo(neighbors_list0(k) - 1, n_total_sites) + 1
+            if( rjs0(k) < rcut_max .and. species_multiplicity_supercell(j2) > 0 )n_atom_pairs = n_atom_pairs + 1
+        end do
+    end do
+!   A chunk with no atom of this block's species: nothing to add
+    if( n_sites == 0 )return
+
+!   Second pass: copy them out
+    allocate( site(1:n_sites), atom(1:n_sites), n_neigh(1:n_sites), species_multiplicity(1:n_sites) )
+    allocate( species(1:max_species_multiplicity, 1:n_sites) )
+    allocate( rjs(1:n_atom_pairs), thetas(1:n_atom_pairs), phis(1:n_atom_pairs) )
+    allocate( mask(1:n_atom_pairs, 1:n_species) )
+    k = 0
+    k2 = 0
+    i2 = 0
+    do i = 1, n_sites0
+        wanted = (species0(1, i) == hyper%central_species .or. hyper%central_species == 0)
+        if( .not. wanted )then
+            k = k + n_neigh0(i)
+            cycle
+        end if
+        i2 = i2 + 1
+        site(i2) = i
+!       The first entry of an atom's list is the atom itself
+        atom(i2) = modulo(neighbors_list0(k + 1) - 1, n_total_sites) + 1
+        species_multiplicity(i2) = species_multiplicity0(i)
+        species(:, i2) = species0(:, i)
+        n_neigh(i2) = 0
+        do j = 1, n_neigh0(i)
+            k = k + 1
+            j2 = modulo(neighbors_list0(k) - 1, n_total_sites) + 1
+            if( rjs0(k) < rcut_max .and. species_multiplicity_supercell(j2) > 0 )then
+                k2 = k2 + 1
+                n_neigh(i2) = n_neigh(i2) + 1
+                rjs(k2) = rjs0(k)
+                thetas(k2) = thetas0(k)
+                phis(k2) = phis0(k)
+                mask(k2, :) = mask0(k, :)
+            end if
+        end do
+    end do
+
+!   SOAP vectors, one column per kept atom. No derivatives: soap_cart_der is
+!   only there because get_soap's argument list asks for it.
+    allocate( soap(1:hyper%dim, 1:n_sites) )
+    soap = 0.d0
+    allocate( soap_cart_der(1:3, 1:1, 1:1) )
+    call get_soap(n_sites, n_neigh, n_species, species, species_multiplicity, n_atom_pairs, mask, rjs, &
+                  thetas, phis, hyper%alpha_max, hyper%l_max, hyper%rcut_hard, hyper%rcut_soft, hyper%nf, &
+                  hyper%global_scaling, hyper%atom_sigma_r, hyper%atom_sigma_r_scaling, hyper%atom_sigma_t, &
+                  hyper%atom_sigma_t_scaling, hyper%amplitude_scaling, hyper%radial_enhancement, &
+                  hyper%central_weight, hyper%basis, hyper%scaling_mode, do_timing, .false., &
+                  hyper%compress_soap, hyper%compress_P_nonzero, hyper%compress_P_i, hyper%compress_P_j, &
+                  hyper%compress_P_el, soap, soap_cart_der)
+
+!   Readout: the same atoms, in the same order, for both arrays
+    allocate( site_scalars(1:n_sites, 1:size(hyper%alphas_tensor, 1)) )
+    allocate( v_sites(1:size(v, 1), 1:size(v, 2), 1:n_sites) )
+    do i = 1, n_sites
+        v_sites(:, :, i) = v(:, :, site(i))
+    end do
+    call get_site_scalars(soap, hyper%Qs, hyper%alphas_tensor, hyper%delta, hyper%zeta, site_scalars)
+    call contract_readout(site_scalars, v_sites, tensor)
+
+!   Bond model: the bond blocks run after all soap_turbo blocks and need the
+!   SOAP vectors of both end atoms of a bond
+    if( allocated(soap_store) )then
+        do i = 1, n_sites
+            soap_store(:, atom(i)) = soap(:, i)
+        end do
+    end if
+#else
+    write(*,*) "ERROR: tensor (dipole/polarisability) models are not available in the GPU build"
+    stop
+#endif
 
   end subroutine
 !**************************************************************************

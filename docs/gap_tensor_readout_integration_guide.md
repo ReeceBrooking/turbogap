@@ -14,28 +14,51 @@ index forms and the Python line references. The Python itself is
 `~/unix/TNEP/gap_dipole.py` and the geometry helpers in `data.py`
 (lines 395–553).
 
-## Status: the plumbing is staged
+## Status: where the code lives after the merge with master
 
-Everything in sections 5 to 7 is already in the code, marked with comments
-starting `STAGED`. What is left is the routine bodies in
-[src/tensor_methods.f90](../src/tensor_methods.f90), in the order given
-there: 1 to 6 for the SOAP part, 7 to 11 for the two-ended bond model
-(section 11). Check them with
+Master split the main program into modules (`src/turbogap_*.f90`) and added a
+dipole model of its own to the energy code path (`is_dipole_model`). The
+tensor model described here does not use that path. It runs alongside it, in
+two files of its own:
+
+| file | what it holds |
+|---|---|
+| [src/tensor_methods.f90](../src/tensor_methods.f90) | The maths: routines 1 to 11, and routine 12, `get_tensor_soap`, the tensor counterpart of `get_gap_soap`. |
+| [src/turbogap_tensor.f90](../src/turbogap_tensor.f90) | The plumbing: `tensor_setup` (MPI broadcast of the model, switching the energy path off, refusing unsupported runs) and `evaluate_tensor` (once per frame: geometry, the loop over soap_turbo blocks and chunks, the bond blocks, the sum over ranks, the output). |
+
+What is staged in master's files, each marked `STAGED`:
+
+| file | staged code |
+|---|---|
+| `src/types.f90` | The model-type constants, `bond_site_model`, `tensor_readout`, and `alphas_tensor` / `n_columns` in `soap_turbo`. |
+| `src/read_files.f90` | The `tensor_readout` and `site_bond` block parsers in `read_gap_hypers`, `n_columns` in a soap_turbo block, `read_tensor_alphas_and_descriptors`. |
+| `src/turbogap_setup.f90` | `readout` as a field of `model_t` and as an argument passed on to `read_gap_hypers`. |
+| `src/turbogap.f90` | One call of `tensor_setup` after the model is read, and one branch in the main loop that calls `evaluate_tensor` in place of `evaluate`. |
+| `src/xyz.f90` | One optional argument of `write_extxyz`, `extra_header`, for `dipole="..."` / `pol="..."`. |
+| `Makefile`, `tools/keyword_docs.py` | The two source files and `tensor_test`; the two new block types for the keyword reference. |
+
+`src/gap_interface.f90`, `src/turbogap_soap.f90` and
+`src/turbogap_evaluate.f90` are as on master.
+
+Sections 5.3, 5.4, 6 and 7 below describe the wiring as it was before the
+merge, inside `get_gap_soap` and the old single-file main program. The steps
+are the same; they now happen in `get_tensor_soap` (5.3), `evaluate_tensor`
+(5.4, 7) and `tensor_setup` (6). Section 5.5 is replaced by `extra_header`.
+
+Not supported, and refused with a message by `tensor_setup`: MD and MC, domain
+decomposition (`dd_type` other than `none`), the GPU build, and a model file
+that also has a soap_turbo dipole block of the energy code path.
+
+Checks:
 
 ```
-make && bin/tensor_test
+make && bin/tensor_test          # each routine against hand-computed numbers
+tests/tensor_readout/run.sh      # whole program against an independent Python evaluation
 ```
 
-which tests each routine against hand-computed numbers and needs no model
-files. Sections 5 to 7 now serve as the explanation of what the staged code
-does and why. Two details differ from the text below, both simplifications:
-
-- `get_gap_soap` receives the whole `v_readout` array as an `allocatable`
-  dummy, which keeps the caller's bounds. Its last index is the global atom
-  id, so the staged code indexes it with `in_to_out_site(i)` directly and the
-  `− this_i_beg + 1` offset of 5.3 is not needed.
-- `write_extxyz` is called once, with the tensor as an optional argument that
-  is empty for an energy model.
+The second needs no trained model: it builds dipole and polarisability models
+with random sparse sets and weights, and compares the program's output with
+the same formulas evaluated in numpy, on several MPI ranks.
 
 ## Scope of this version
 

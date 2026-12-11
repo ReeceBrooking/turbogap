@@ -27,7 +27,27 @@
 ! HND XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 
 module exp_utils
+
+   use kinds
    use types
+   use error, only: turbogap_abort
+   use iso_fortran_env, only: error_unit
+#ifdef _GPU
+   use F_B_C
+   use iso_c_binding
+#endif
+
+!  SUM OF SQUARED RESIDUALS over every experimental observable evaluated this
+!  step, and the same sum over the experimental data itself. Their ratio is a
+!  dimensionless measure of agreement that does not move when the bias weight
+!  is ramped, which is what makes it the thing to watch a MAD run by; the
+!  energy alone cannot be read that way. See get_exp_energies.
+!
+!  Zeroed once per step in turbogap.f90 where energies_exp is zeroed. A saved
+!  module variable rather than an argument because it has to cross four call
+!  sites in exp_interface that already pass a dozen things each.
+   real(dp), save :: exp_dissimilarity = 0.d0
+   real(dp), save :: exp_dissim_ref = 0.d0
 
 contains
 
@@ -35,10 +55,10 @@ contains
    !      & n_samples_pc, n_samples_sf, n_dim_idx,  alpha, k,  xyz, &
    !      & pair_distribution_partial_der, structure_factor_partial_der, c_factor)
    !   implicit none
-   !   real*8, allocatable :: sinc_factor_matrix(:,:), pair_distribution_partial_der(:)
+   !   real(dp), allocatable :: sinc_factor_matrix(:,:), pair_distribution_partial_der(:)
    !   integer, intent(in) :: n_samples_pc, n_samples_sf, n_dim_idx, alpha, k
-   !   real*8, intent(out) :: structure_factor_partial_der(1:n_samples_sf)
-   !   real*8, intent(in)  :: xyz(:), c_factor
+   !   real(dp), intent(out) :: structure_factor_partial_der(1:n_samples_sf)
+   !   real(dp), intent(in)  :: xyz(:), c_factor
    !   integer :: n, m, l, i, j
 
    !   n = n_samples_sf
@@ -48,22 +68,20 @@ contains
    !        &  pair_distribution_partial_der, m, 0.d0,&
    !        & structure_factor_partial_der, n)
 
-   ! end subroutine get_single_partial_structure_factor_derivative
-
    ! subroutine get_partial_structure_factor_derivative(sinc_factor_matrix,&
    !      & n_samples_pc, n_samples_sf, n_dim_partial, n_species, alpha, k,  xyz, &
    !      & pair_distribution_partial_der, structure_factor_der,&
    !      & n_sites, n_atoms_of_species, rho, do_xrd,&
    !      & all_scattering_factors)
    !   implicit none
-   !   real*8, allocatable :: sinc_factor_matrix(:,:), pair_distribution_partial_der(:,:,:)
+   !   real(dp), allocatable :: sinc_factor_matrix(:,:), pair_distribution_partial_der(:,:,:)
    !   integer, intent(in) :: n_samples_pc, n_samples_sf, n_dim_partial, alpha, k, n_species, n_sites
-   !   real*8 :: structure_factor_partial_der(1:n_samples_sf,1:n_dim_partial)
-   !   real*8, intent(out) :: structure_factor_der(1:n_samples_sf)
-   !   real*8, intent(in)  :: xyz(:), n_atoms_of_species(:), rho
-   !   real*8, intent(in) allocatable :: all_scattering_factors(:,:)
-   !   real*8, parameter :: pi = acos(-1.0)
-   !   real*8 :: f, cacb, delta
+   !   real(dp) :: structure_factor_partial_der(1:n_samples_sf,1:n_dim_partial)
+   !   real(dp), intent(out) :: structure_factor_der(1:n_samples_sf)
+   !   real(dp), intent(in)  :: xyz(:), n_atoms_of_species(:), rho
+   !   real(dp), intent(in) allocatable :: all_scattering_factors(:,:)
+   !   real(dp), parameter :: pi = acos(-1.0)
+   !   real(dp) :: f, cacb, delta
    !   integer :: n, m, l, i, j
 
    !   n = n_samples_sf
@@ -73,11 +91,6 @@ contains
    !   call dgemm("N", "N", n, l, m, -2.d0 * xyz(alpha, k), sinc_factor_matrix, n,&
    !        &  pair_distribution_partial_der(1:n_samples_pc, 1:n_dim_partial, k ), m, 0.d0,&
    !        & structure_factor_partial_der, n)
-
-   !   structure_factor_der = 0.d0
-   !   n_dim_idx = 1
-   !   outer: do i = 1, n_species
-   !      do j = 1, n_species
 
    !         if (i > j) cycle
 
@@ -99,85 +112,87 @@ contains
    !                 & 4.d0 * pi * cacb * f * structure_factor_partial_der(1:n_samples_sf, n_dim_idx)
    !         end if
 
-   !         n_dim_idx = n_dim_idx + 1
-
    !         if (n_dim_idx > n_dim_partial) exit outer
-
-   !      end do
-   !   end do outer
 
    !   ! call dgemv("N",  n,  m, -2.d0 * xyz(alpha, k), sinc_factor_matrix, n,&
    !   !      &  pair_distribution_partial_der(1:n_samples_pc, n_dim_idx, k ), m, 0.d0,&
    !   !      & structure_factor_partial_der, n)
 
-   ! end subroutine get_partial_structure_factor_derivative
-
    ! subroutine get_all_scattering_factors(n_species, n_samples_sf, n_dim_partial, all_scattering_factors, qs, species_types)
    !   implicit none
    !   integer, intent(in) :: n_species, n_samples_sf, n_dim_partial
-   !   real*8, intent(in) :: qs(:)
-   !   real*8, allocatable, intent(out) :: all_scattering_factors(:,:)
+   !   real(dp), intent(in) :: qs(:)
+   !   real(dp), allocatable, intent(out) :: all_scattering_factors(:,:)
    !   character*8, allocatable, intent(in) :: species_types(:)
-   !   real*8 :: wfaci, wfacj
-   !   real*8, allocatable :: sf_parameters(:,:)
+   !   real(dp) :: wfaci, wfacj
+   !   real(dp), allocatable :: sf_parameters(:,:)
    !   integer :: i, j, k, n_dim_idx
-
-   !   allocate( sf_parameters(1:9,1:n_species) )
-   !   allocate( all_scattering_factors(1:n_samples_sf, 1:n_dim_partial) )
-
-   !   sf_parameters = 0.d0
-   !   do i = 1, n_species
-   !      call get_scattering_factor_params(species_types(i), sf_parameters(1:9,i))
-   !   end do
-
-   !   do i = 1, n_samples_sf
-   !      n_dim_idx = 1
-   !      outer: do j = 1, n_species
-   !         do k = 1, n_species
-   !            if (j > k) cycle
-
-   !            call get_scattering_factor(wfaci, sf_parameters(1:9, j), qs(i)/2.d0)
-   !            call get_scattering_factor(wfacj, sf_parameters(1:9, k), qs(i)/2.d0)
 
    !            all_scattering_factors(i, n_dim_idx) = wfaci * wfacj
 
-   !            n_dim_idx = n_dim_idx + 1
-   !            if (n_dim_idx > n_dim_partial) exit outer
-
-   !         end do
-   !      end do outer
-   !   end do
-
-   ! end subroutine get_all_scattering_factors
-
    function clamp(x, low, high)
       implicit none
-      real*8, intent(in) :: x, low, high
-      real*8 :: clamp
+      real(dp), intent(in) :: x
+      real(dp), intent(in) :: low
+      real(dp), intent(in) :: high
+      real(dp) :: clamp
       clamp = x
       if (x < low) clamp = low
       if (x > high) clamp = high
    end function clamp
 
+#ifdef _GPU
    subroutine energy_scale(current_step, total_steps, escale_initial, escale_final, escale)
       implicit none
-      integer, intent(in) :: current_step, total_steps
-      real*8, intent(in) :: escale_initial, escale_final
-      real*8, intent(out) :: escale
-      real*8 :: t
+      integer, intent(in) :: current_step
+      integer, intent(in) :: total_steps
+      real(dp), intent(in) :: escale_initial
+      real(dp), intent(in) :: escale_final
+      real(dp), intent(out) :: escale
+      real(dp) :: t
 
       t = clamp(dfloat(current_step)/dfloat(total_steps), 0.d0, 1.d0)
       escale = (1.d0 - t)*escale_initial + t*escale_final
    end subroutine energy_scale
+#else
+   subroutine energy_scale(current_step, total_steps, escale_initial, escale_final, escale)
+      implicit none
+      integer, intent(in) :: current_step
+      integer, intent(in) :: total_steps
+      real(dp), intent(in) :: escale_initial
+      real(dp), intent(in) :: escale_final
+      real(dp), intent(out) :: escale
+      real(dp) :: t
+
+!     total_steps = 0 is a legitimate run: one configuration, forces, no
+!     dynamics. The ramp has no meaning over zero steps, so it is already
+!     finished -- take the final weight. Dividing anyway gives 0/0, and clamp
+!     cannot rescue a NaN because every comparison against one is false, so
+!     the weight came out NaN and every MAD force with it. Silently: NaN
+!     forces reach the trajectory file as the string "NaN" and the run exits 0.
+      if (total_steps <= 0) then
+         escale = escale_final
+         return
+      end if
+
+      t = clamp(dfloat(current_step)/dfloat(total_steps), 0.d0, 1.d0)
+      escale = (1.d0 - t)*escale_initial + t*escale_final
+   end subroutine energy_scale
+#endif
 
    subroutine get_energy_scale(do_md, do_mc, md_istep, md_nsteps,&
         & mc_istep, mc_nsteps, escale_initial, escale_final, escale)
       implicit none
-      logical, intent(in) :: do_md, do_mc
-      integer, intent(in) :: md_istep, md_nsteps, mc_istep, mc_nsteps
-      real*8, intent(in) :: escale_initial, escale_final
-      real*8, intent(out) :: escale
-      real*8 :: t
+      logical, intent(in) :: do_md
+      logical, intent(in) :: do_mc
+      integer, intent(in) :: md_istep
+      integer, intent(in) :: md_nsteps
+      integer, intent(in) :: mc_istep
+      integer, intent(in) :: mc_nsteps
+      real(dp), intent(in) :: escale_initial
+      real(dp), intent(in) :: escale_final
+      real(dp), intent(out) :: escale
+      real(dp) :: t
 
       if (do_md .and. .not. do_mc) then
          call energy_scale(md_istep, md_nsteps, escale_initial, escale_final, escale)
@@ -189,29 +204,85 @@ contains
 
    end subroutine get_energy_scale
 
+#ifdef _GPU
    subroutine get_structure_factor_forces(n_sites0, energy_scale, x, y_exp, forces0, virial,  &
         & neighbors_list, n_neigh, neighbor_species, species_types, rjs, xyz, r_min,&
         & r_max, n_samples, n_samples_sf, n_species, x_structure_factor, structure_factor, r_cut, species_1,&
         & species_2, pair_distribution_der, partial_rdf, kde_sigma,&
-        & c_factor, sinc_factor_matrix, n_dim_idx, do_xrd, output, n_atoms_of_species, neutron)
+        & c_factor, sinc_factor_matrix, n_dim_idx, do_xrd, output, n_atoms_of_species, neutron, rank, w)
       implicit none
-      real*8, intent(in) :: rjs(:), xyz(:, :), y_exp(:), energy_scale, kde_sigma, c_factor, sinc_factor_matrix(:, :), x(:)
-      integer, intent(in) :: n_sites0, n_samples_sf, n_species
+      real(dp), intent(in), optional :: w(:)
+      real(dp), intent(in) :: rjs(:)
+      real(dp), intent(in) :: xyz(:, :)
+      real(dp), intent(in) :: y_exp(:)
+      real(dp), intent(in) :: energy_scale
+      real(dp), intent(in) :: kde_sigma
+      real(dp), intent(in) :: c_factor
+      real(dp), intent(in) :: sinc_factor_matrix(:, :)
+      real(dp), intent(in) :: x(:)
+      integer, intent(in) :: n_sites0
+      integer, intent(in) :: n_samples_sf
+      integer, intent(in) :: n_species
       character*8, allocatable, intent(in) :: species_types(:)
-      real*8 :: r_min, r_max, r_cut
-      integer, intent(in) :: neighbors_list(:), n_neigh(:), neighbor_species(:)
-      integer, intent(in) :: n_samples, species_1, species_2, n_dim_idx
-      integer :: n_sites, n_pairs, count, count_species_1
-      integer :: i, j, k, ki, k1, k2, i2, j2, l, ii, jj, kk, i3, j3, i4, species_i, species_j
-      real*8, intent(in) :: x_structure_factor(:), structure_factor(:), n_atoms_of_species(:)
-      real*8, intent(in) :: pair_distribution_der(:, :)
-      real*8, intent(inout) :: forces0(:, :), virial(1:3, 1:3)
+      real(dp) :: r_min
+      real(dp) :: r_max
+      real(dp) :: r_cut
+      integer, intent(in) :: neighbors_list(:)
+      integer, intent(in) :: n_neigh(:)
+      integer, intent(in) :: neighbor_species(:)
+      integer, intent(in) :: n_samples
+      integer, intent(in) :: species_1
+      integer, intent(in) :: species_2
+      integer, intent(in) :: n_dim_idx
+      integer :: n_sites
+      integer :: n_pairs
+      integer :: count
+      integer :: count_species_1
+      integer :: i
+      integer :: j
+      integer :: k
+      integer :: ki
+      integer :: k1
+      integer :: k2
+      integer :: i2
+      integer :: j2
+      integer :: l
+      integer :: ii
+      integer :: jj
+      integer :: kk
+      integer :: i3
+      integer :: j3
+      integer :: i4
+      integer :: species_i
+      integer :: species_j
+!     Only rank 0 adds the volume half of the virial: it belongs to the cell,
+!     not to the pairs this rank owns, and the virial is summed over ranks.
+      integer, intent(in) :: rank
+      real(dp), intent(in) :: x_structure_factor(:)
+      real(dp), intent(in) :: structure_factor(:)
+      real(dp), intent(in) :: n_atoms_of_species(:)
+      real(dp), intent(in) :: pair_distribution_der(:, :)
+      real(dp), intent(inout) :: forces0(:, :)
+      real(dp), intent(inout) :: virial(1:3, 1:3)
       character*32, intent(in) :: output
-      real*8, allocatable ::  prefactor(:), all_scattering_factors(:), sf_parameters(:, :), structure_factor_der(:)
-      real*8 :: r, n_pc, this_force(1:3), f, wfaci, wfacj, temp(1:n_samples_sf), sth
-      real*8, parameter :: pi = acos(-1.0)
-      logical, intent(in) :: partial_rdf, do_xrd, neutron
-      logical :: species_in_list, counted_1 = .false.
+      real(dp), allocatable :: prefactor(:)
+      real(dp), allocatable :: all_scattering_factors(:)
+      real(dp), allocatable :: sf_parameters(:, :)
+      real(dp), allocatable :: structure_factor_der(:)
+      real(dp) :: r
+      real(dp) :: n_pc
+      real(dp) :: this_force(1:3)
+      real(dp) :: f
+      real(dp) :: wfaci
+      real(dp) :: wfacj
+      real(dp) :: temp(1:n_samples_sf)
+      real(dp) :: sth
+      real(dp), parameter :: pi = acos(-1.0)
+      logical, intent(in) :: partial_rdf
+      logical, intent(in) :: do_xrd
+      logical, intent(in) :: neutron
+      logical :: species_in_list
+      logical :: counted_1 = .false.
 
       ! First allocate the pair correlation function array
 
@@ -219,7 +290,13 @@ contains
       n_pairs = size(neighbors_list)
 
       allocate (prefactor(1:n_samples_sf))
+!     The weighted residual. Weighting it here is the whole change for the
+!     forces: it is the only thing the pattern's derivative is contracted
+!     against, so w_i^2 (y_i - y_exp_i) is exactly the gradient of
+!     gamma/2 * sum_i w_i^2 (y_i - y_exp_i)^2, which is what get_exp_energies
+!     computes with the same weights. Squared, so the file holds w.
       prefactor = (structure_factor - y_exp)
+      if (present(w)) prefactor = w(1:n_samples_sf)*w(1:n_samples_sf)*prefactor
 
       allocate (structure_factor_der(1:n_samples_sf))
 
@@ -275,8 +352,18 @@ contains
                   ! output q * i(q) === q * F_x(q)
                   sth = 0.d0
                   do j = 1, n_species
-                     call get_neutron_scattering_length(species_types(j), wfacj)
-                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci !* wfaci
+!                    Into wfaci, which is the variable the sum reads. It used to
+!                    land in wfacj while the sum kept adding wfaci, and wfaci
+!                    still held b of species_1 from above the loop -- so sth came
+!                    out as b(species_1) * sum_j x_j = b(species_1) rather than
+!                    the mean <b> = sum_j x_j b_j that the F(q) normalisation
+!                    calls for. The X-ray branch a few lines up has always
+!                    fetched into wfaci; so has the device path in
+!                    get_all_scattering_factors, which is why batched and
+!                    unbatched agreed to the last bit for xrd and not at all for
+!                    nd.
+                     call get_neutron_scattering_length(species_types(j), wfaci)
+                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci
                   end do
 
                   all_scattering_factors(i) = 2.d0*pi*x(i)*all_scattering_factors(i)/sth**2 !+ 1.d0
@@ -285,8 +372,18 @@ contains
                   ! Output the total scattering functon, i(q) === F_x(q)
                   sth = 0.d0
                   do j = 1, n_species
-                     call get_neutron_scattering_length(species_types(j), wfacj)
-                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci !* wfaci
+!                    Into wfaci, which is the variable the sum reads. It used to
+!                    land in wfacj while the sum kept adding wfaci, and wfaci
+!                    still held b of species_1 from above the loop -- so sth came
+!                    out as b(species_1) * sum_j x_j = b(species_1) rather than
+!                    the mean <b> = sum_j x_j b_j that the F(q) normalisation
+!                    calls for. The X-ray branch a few lines up has always
+!                    fetched into wfaci; so has the device path in
+!                    get_all_scattering_factors, which is why batched and
+!                    unbatched agreed to the last bit for xrd and not at all for
+!                    nd.
+                     call get_neutron_scattering_length(species_types(j), wfaci)
+                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci
                   end do
 
                   all_scattering_factors(i) = all_scattering_factors(i)/sth**2 !+ 1.d0
@@ -374,9 +471,15 @@ contains
                !             Sign is plus because this force is acting on j2. Factor of one is because this is
                !             derived from a local energy
                !              virial = virial + dot_product(this_force(1:3), xyz(1:3,k))
+               !
+               !             0.25 = 0.5 to symmetrise, times 0.5 because this loop
+               !             runs over ordered pairs. sum_a F_a (x) r_a telescopes
+               !             into one term per *unordered* pair, this_force (x) xyz,
+               !             and the reversed pair reproduces it rather than adding
+               !             anything new: xyz and this_force both change sign.
                do k1 = 1, 3
                   do k2 = 1, 3
-                     virial(k1, k2) = virial(k1, k2) + 0.5d0*(this_force(k1)*xyz(k2, k) + this_force(k2)*xyz(k1, k))
+                     virial(k1, k2) = virial(k1, k2) + 0.25d0*(this_force(k1)*xyz(k2, k) + this_force(k2)*xyz(k1, k))
                   end do
                end do
             end if
@@ -384,38 +487,101 @@ contains
          end do
       end do
 
+      if (do_xrd) then
+         call add_structure_factor_volume_virial(virial, rank, energy_scale, c_factor,&
+              & prefactor, sinc_factor_matrix, n_samples, n_samples_sf, all_scattering_factors)
+      else
+         call add_structure_factor_volume_virial(virial, rank, energy_scale, c_factor,&
+              & prefactor, sinc_factor_matrix, n_samples, n_samples_sf)
+      end if
+
       if (do_xrd) deallocate (all_scattering_factors)
       if (do_xrd) deallocate (sf_parameters)
       deallocate (structure_factor_der)
       deallocate (prefactor)
 
    end subroutine get_structure_factor_forces
-
-   subroutine get_structure_factor_forces_matrix(n_sites0, energy_scale, x, y_exp, forces0, virial,  &
+#else
+   subroutine get_structure_factor_forces(n_sites0, energy_scale, x, y_exp, forces0, virial,  &
         & neighbors_list, n_neigh, neighbor_species, species_types, rjs, xyz, r_min,&
         & r_max, n_samples, n_samples_sf, n_species, x_structure_factor, structure_factor, r_cut, species_1,&
         & species_2, pair_distribution_der, partial_rdf, kde_sigma,&
-        & c_factor, sinc_factor_matrix, n_dim_idx, do_xrd, output, n_atoms_of_species, neutron)
+        & c_factor, sinc_factor_matrix, n_dim_idx, do_xrd, output, n_atoms_of_species, neutron, rank, lp)
       implicit none
-      real*8, intent(in) :: rjs(:), xyz(:, :), y_exp(:), energy_scale, kde_sigma, c_factor, sinc_factor_matrix(:, :), x(:)
-      integer, intent(in) :: n_sites0, n_samples_sf, n_species
+      real(dp), intent(in) :: rjs(:)
+      real(dp), intent(in) :: xyz(:, :)
+      real(dp), intent(in) :: y_exp(:)
+      real(dp), intent(in) :: energy_scale
+      real(dp), intent(in) :: kde_sigma
+      real(dp), intent(in) :: c_factor
+      real(dp), intent(in) :: sinc_factor_matrix(:, :)
+      real(dp), intent(in) :: x(:)
+      integer, intent(in) :: n_sites0
+      integer, intent(in) :: n_samples_sf
+      integer, intent(in) :: n_species
       character*8, allocatable, intent(in) :: species_types(:)
-      real*8 :: r_min, r_max, r_cut
-      integer, intent(in) :: neighbors_list(:), n_neigh(:), neighbor_species(:)
-      integer, intent(in) :: n_samples, species_1, species_2, n_dim_idx
-      integer :: n_sites, n_pairs, count, count_species_1
-      integer :: i, j, k, ki, k1, k2, i2, j2, l, ii, jj, kk, i3, j3, i4, species_i, species_j, n_k
-      real*8, intent(in) :: x_structure_factor(:), structure_factor(:), n_atoms_of_species(:)
-      real*8, intent(in) :: pair_distribution_der(:, :)
-      real*8, intent(inout) :: forces0(:, :), virial(1:3, 1:3)
+      real(dp) :: r_min
+      real(dp) :: r_max
+      real(dp) :: r_cut
+      integer, intent(in) :: neighbors_list(:)
+      integer, intent(in) :: n_neigh(:)
+      integer, intent(in) :: neighbor_species(:)
+      integer, intent(in) :: n_samples
+      integer, intent(in) :: species_1
+      integer, intent(in) :: species_2
+      integer, intent(in) :: n_dim_idx
+      integer :: n_sites
+      integer :: n_pairs
+      integer :: count
+      integer :: count_species_1
+      integer :: i
+      integer :: j
+      integer :: k
+      integer :: ki
+      integer :: k1
+      integer :: k2
+      integer :: i2
+      integer :: j2
+      integer :: l
+      integer :: ii
+      integer :: jj
+      integer :: kk
+      integer :: i3
+      integer :: j3
+      integer :: i4
+      integer :: species_i
+      integer :: species_j
+!     Only rank 0 adds the volume half of the virial: it belongs to the cell,
+!     not to the pairs this rank owns, and the virial is summed over ranks.
+      integer, intent(in) :: rank
+      real(dp), intent(in) :: x_structure_factor(:)
+      real(dp), intent(in) :: structure_factor(:)
+      real(dp), intent(in) :: n_atoms_of_species(:)
+      real(dp), intent(in) :: pair_distribution_der(:, :)
+      real(dp), intent(inout) :: forces0(:, :)
+      real(dp), intent(inout) :: virial(1:3, 1:3)
       character*32, intent(in) :: output
-      real*8, allocatable ::  prefactor(:), all_scattering_factors(:), sf_parameters(:, :), structure_factor_der(:)
-      real*8 :: r, n_pc, this_force(1:3), f, wfaci, wfacj, temp(1:n_samples_sf), sth, time(1:3)
-      real*8, parameter :: pi = acos(-1.0)
-      logical, intent(in) :: partial_rdf, do_xrd, neutron
-      logical :: species_in_list, counted_1 = .false.
-      real*8, allocatable ::  xyz_k(:, :), Gk(:, :), Gka(:, :), dermat(:, :), fi(:, :)
-      integer, allocatable :: k_list(:), i2_list(:), j2_list(:)
+!     The Lorentz-polarization weight on the q grid, when the caller applied
+!     one to the pattern. Absent means no weight.
+      real(dp), intent(in), optional :: lp(:)
+      real(dp), allocatable :: prefactor(:)
+      real(dp), allocatable :: all_scattering_factors(:)
+      real(dp), allocatable :: sf_parameters(:, :)
+      real(dp), allocatable :: structure_factor_der(:)
+      real(dp) :: r
+      real(dp) :: n_pc
+      real(dp) :: this_force(1:3)
+      real(dp) :: f
+      real(dp) :: wfaci
+      real(dp) :: wfacj
+      real(dp) :: temp(1:n_samples_sf)
+      real(dp) :: sth
+      real(dp), parameter :: pi = acos(-1.0)
+      logical, intent(in) :: partial_rdf
+      logical, intent(in) :: do_xrd
+      logical, intent(in) :: neutron
+      logical :: species_in_list
+      logical :: counted_1 = .false.
 
       ! First allocate the pair correlation function array
 
@@ -424,6 +590,8 @@ contains
 
       allocate (prefactor(1:n_samples_sf))
       prefactor = (structure_factor - y_exp)
+
+      allocate (structure_factor_der(1:n_samples_sf))
 
       if (do_xrd) then
          if (.not. neutron) then
@@ -477,7 +645,387 @@ contains
                   ! output q * i(q) === q * F_x(q)
                   sth = 0.d0
                   do j = 1, n_species
-                     call get_neutron_scattering_length(species_types(j), wfacj)
+!                    Into wfaci, which is the variable the sum reads. It used to
+!                    land in wfacj while the sum kept adding wfaci, and wfaci
+!                    still held b of species_1 from above the loop -- so sth came
+!                    out as b(species_1) * sum_j x_j = b(species_1) rather than
+!                    the mean <b> = sum_j x_j b_j that the F(q) normalisation
+!                    calls for. The X-ray branch a few lines up has always
+!                    fetched into wfaci; so has the device path in
+!                    get_all_scattering_factors, which is why batched and
+!                    unbatched agreed to the last bit for xrd and not at all for
+!                    nd.
+                     call get_neutron_scattering_length(species_types(j), wfaci)
+                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci
+                  end do
+
+                  all_scattering_factors(i) = 2.d0*pi*x(i)*all_scattering_factors(i)/sth**2 !+ 1.d0
+
+               elseif (trim(output) == "F(q)" .or. trim(output) == "i(q)") then
+                  ! Output the total scattering functon, i(q) === F_x(q)
+                  sth = 0.d0
+                  do j = 1, n_species
+!                    Into wfaci, which is the variable the sum reads. It used to
+!                    land in wfacj while the sum kept adding wfaci, and wfaci
+!                    still held b of species_1 from above the loop -- so sth came
+!                    out as b(species_1) * sum_j x_j = b(species_1) rather than
+!                    the mean <b> = sum_j x_j b_j that the F(q) normalisation
+!                    calls for. The X-ray branch a few lines up has always
+!                    fetched into wfaci; so has the device path in
+!                    get_all_scattering_factors, which is why batched and
+!                    unbatched agreed to the last bit for xrd and not at all for
+!                    nd.
+                     call get_neutron_scattering_length(species_types(j), wfaci)
+                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci
+                  end do
+
+                  all_scattering_factors(i) = all_scattering_factors(i)/sth**2 !+ 1.d0
+
+               end if
+
+            end do
+
+         end if
+
+!        The pattern the energy is built from was multiplied by lp(q), so its
+!        gradient carries the same per-q weight -- the factor is a constant of
+!        the geometry, so it rides along on the chain rule untouched. Folding
+!        it into all_scattering_factors puts it on every derivative below at
+!        no extra cost.
+         if (present(lp)) all_scattering_factors = lp*all_scattering_factors
+
+      end if
+
+      ! Not reinitalizing the forces as these will be added to for each partial
+      !    forces0 = 0.d0
+      k = 0
+      do i = 1, n_sites
+         ! k is the index which keeps a number of the atom pairs
+         ! i2 is the index of a particular atom
+         i2 = modulo(neighbors_list(k + 1) - 1, n_sites0) + 1
+         species_i = neighbor_species(k + 1)
+         k = k + 1
+         do j = 2, n_neigh(i)
+            ! Loop through the neighbors of atom i
+            ! j2 is the index of a neighboring atom to i
+            k = k + 1
+            j2 = modulo(neighbors_list(k) - 1, n_sites0) + 1
+
+            species_j = neighbor_species(k)
+
+            if (partial_rdf) then
+
+               if (((species_i /= species_1) .or. (species_j /= species_2))) then
+                  if (.not. (species_i == species_2 .and. species_j == species_1)) cycle
+               end if
+
+            end if
+
+            r = rjs(k) ! atom pair distance
+
+            if (r < 1e-3 .or. r > r_cut) cycle
+            if (r < r_min) cycle
+            if (r > r_max + kde_sigma*6.d0) cycle
+
+            if ((.not. all(xyz(1:3, k) == 0.d0)) .and. &
+                 & (.not. all(pair_distribution_der(1:n_samples, k) == 0.d0))) then
+
+               ! Actual derivative of the pair distribution function given here, no normalisation needed I think
+
+               ! call get_single_partial_structure_factor_derivative(sinc_factor_matrix,&
+               !            & n_samples_pc, n_samples_sf, n_dim_idx,  alpha, k,  xyz, &
+               ! & pair_distribution_partial_der, structure_factor_partial_der, c_factor)
+
+               structure_factor_der = 0.d0
+               call dgemv("N", n_samples_sf, n_samples, -2.d0*xyz(1, k)*c_factor, sinc_factor_matrix, n_samples_sf,&
+                    &  pair_distribution_der(1:n_samples, k), 1, 0.d0,&
+                    & structure_factor_der, 1)
+
+               if (do_xrd) structure_factor_der = all_scattering_factors*structure_factor_der
+               !if (trim(output) == "q*i(q)") structure_factor_der = 2.d0 * pi * x * structure_factor_der
+               this_force(1) = dot_product(structure_factor_der(1:n_samples_sf), prefactor(1:n_samples_sf))
+
+               structure_factor_der = 0.d0
+               call dgemv("N", n_samples_sf, n_samples, -2.d0*xyz(2, k)*c_factor, sinc_factor_matrix, n_samples_sf,&
+                    & pair_distribution_der(1:n_samples, k), 1, 0.d0,&
+                    & structure_factor_der, 1)
+
+               if (do_xrd) structure_factor_der = all_scattering_factors*structure_factor_der
+               !if (trim(output) == "q*i(q)") structure_factor_der = 2.d0 * pi * x * structure_factor_der
+               this_force(2) = dot_product(structure_factor_der(1:n_samples_sf), prefactor(1:n_samples_sf))
+
+               structure_factor_der = 0.d0
+               call dgemv("N", n_samples_sf, n_samples, -2.d0*xyz(3, k)*c_factor, sinc_factor_matrix, n_samples_sf,&
+                    &  pair_distribution_der(1:n_samples, k), 1, 0.d0,&
+                    & structure_factor_der, 1)
+
+               if (do_xrd) structure_factor_der = all_scattering_factors*structure_factor_der
+               !if (trim(output) == "q*i(q)") structure_factor_der = 2.d0 * pi * x * structure_factor_der
+               this_force(3) = dot_product(structure_factor_der(1:n_samples_sf), prefactor(1:n_samples_sf))
+
+               this_force(1:3) = energy_scale*this_force(1:3)
+
+               forces0(1:3, j2) = forces0(1:3, j2) + this_force(1:3)
+
+               ! if ( all( forces0(1:3, j2) > 0.01d0) ) print *, forces0(1:3, j2)
+               !             Sign is plus because this force is acting on j2. Factor of one is because this is
+               !             derived from a local energy
+               !              virial = virial + dot_product(this_force(1:3), xyz(1:3,k))
+               !
+               !             0.25 = 0.5 to symmetrise, times 0.5 because this loop
+               !             runs over ordered pairs. sum_a F_a (x) r_a telescopes
+               !             into one term per *unordered* pair, this_force (x) xyz,
+               !             and the reversed pair reproduces it rather than adding
+               !             anything new: xyz and this_force both change sign.
+               do k1 = 1, 3
+                  do k2 = 1, 3
+                     virial(k1, k2) = virial(k1, k2) + 0.25d0*(this_force(k1)*xyz(k2, k) + this_force(k2)*xyz(k1, k))
+                  end do
+               end do
+            end if
+
+         end do
+      end do
+
+      if (do_xrd) then
+         call add_structure_factor_volume_virial(virial, rank, energy_scale, c_factor,&
+              & prefactor, sinc_factor_matrix, n_samples, n_samples_sf, all_scattering_factors)
+      else
+         call add_structure_factor_volume_virial(virial, rank, energy_scale, c_factor,&
+              & prefactor, sinc_factor_matrix, n_samples, n_samples_sf)
+      end if
+
+      if (do_xrd) deallocate (all_scattering_factors)
+      if (do_xrd) deallocate (sf_parameters)
+      deallocate (structure_factor_der)
+      deallocate (prefactor)
+
+   end subroutine get_structure_factor_forces
+
+!  The cell half of the pdf-route virial.
+!
+!  A partial structure factor is built as
+!
+!     S_ab(q) - delta_ab = c_factor * sum_r M(q,r) ( g_ab(r) - 1 )
+!
+!  where c_factor carries the number density N/V and g_ab carries a
+!  compensating factor of V from its own normalisation. The two cancel in the
+!  g_ab term, which therefore depends on the cell only through the interatomic
+!  distances the pair loop above already differentiates. They do not cancel in
+!  the -1 term: that piece of the pattern goes as 1/V, so a homogeneous strain
+!  moves the energy through the volume as well, and the virial owes the cell
+!
+!     -V dE/dV = -energy_scale * sum_q ( y_q - y_exp_q ) * c_factor * asf(q)
+!                                     * sum_r M(q,r)
+!
+!  on each diagonal. asf is the same per-q weight that turns dS_ab/dr into
+!  dy/dr, so it carries the xrd_output convention and the Lorentz-polarization
+!  factor with it; absent, as on the plain structure factor, it is one.
+!
+!  The caller holds one (a,b) channel, and the channels sum, which is why this
+!  is written as an accumulation rather than as a single closed form.
+#endif
+   subroutine add_structure_factor_volume_virial(virial, rank, energy_scale, c_factor,&
+        & prefactor, sinc_factor_matrix, n_samples, n_samples_sf, all_scattering_factors)
+      implicit none
+      real(dp), intent(inout) :: virial(1:3, 1:3)
+      integer, intent(in) :: rank
+      real(dp), intent(in) :: energy_scale
+      real(dp), intent(in) :: c_factor
+      real(dp), intent(in) :: prefactor(:)
+      real(dp), intent(in) :: sinc_factor_matrix(:, :)
+      integer, intent(in) :: n_samples
+      integer, intent(in) :: n_samples_sf
+      real(dp), intent(in), optional :: all_scattering_factors(:)
+      real(dp) :: w
+      real(dp) :: dev
+      integer :: l
+
+!     A property of the whole cell, not of the pairs this rank owns.
+      if (rank /= 0) return
+
+      dev = 0.d0
+      do l = 1, n_samples_sf
+         w = sum(sinc_factor_matrix(l, 1:n_samples))
+         if (present(all_scattering_factors)) w = w*all_scattering_factors(l)
+         dev = dev + prefactor(l)*w
+      end do
+      dev = -energy_scale*c_factor*dev
+
+      do l = 1, 3
+         virial(l, l) = virial(l, l) + dev
+      end do
+
+   end subroutine add_structure_factor_volume_virial
+
+#ifdef _GPU
+   subroutine get_structure_factor_forces_matrix(i_beg, i_end, n_sites0, energy_scale, x, y_exp, forces0, virial,  &
+        & neighbors_list, n_neigh, neighbor_species, species_types, species, rjs, xyz, r_min,&
+        & r_max, n_samples, n_samples_sf, n_species, x_structure_factor, structure_factor, r_cut, species_1,&
+        & species_2, pair_distribution_der, partial_rdf, kde_sigma,&
+        & c_factor, sinc_factor_matrix, n_dim_idx, do_xrd, output, n_atoms_of_species, neutron, rank, cublas_handle, gpu_stream,&
+        & nk, nk_d, k_index_d, j2_index_d, xyz_k_d, pair_distribution_partial_d, pair_distribution_partial_der_d, &
+        & st_nk_d, st_k_index_d, st_j2_index_d, st_pair_distribution_partial_d, st_pair_distribution_partial_der_d &
+        , gpu_host_storage, gpu_low_memory, w)
+      implicit none
+      real(dp), intent(in), optional :: w(:)
+      real(dp), intent(in), target :: rjs(:)
+      real(dp), intent(in), target :: xyz(:, :)
+      real(dp), intent(in), target :: y_exp(:)
+      real(dp), intent(in), target :: energy_scale
+      real(dp), intent(in), target :: kde_sigma
+      real(dp), intent(in), target :: c_factor
+      real(dp), intent(in), target :: sinc_factor_matrix(:, :)
+      real(dp), intent(in), target :: x(:)
+      integer, intent(in) :: n_sites0
+      integer, intent(in) :: n_samples_sf
+      integer, intent(in) :: n_species
+      character*8, allocatable, intent(in) :: species_types(:)
+      real(dp) :: r_min
+      real(dp) :: r_max
+      real(dp) :: r_cut
+      integer, intent(in), target :: neighbors_list(:)
+      integer, intent(in), target :: n_neigh(:)
+      integer, intent(in), target :: neighbor_species(:)
+      integer, intent(in), target :: species(:)
+      integer, intent(in) :: n_samples
+      integer, intent(in) :: species_1
+      integer, intent(in) :: species_2
+      integer, intent(in) :: n_dim_idx
+      integer, intent(in) :: i_beg
+      integer, intent(in) :: i_end
+      integer :: n_sites
+      integer :: n_pairs
+      integer :: count
+      integer :: count_species_1
+      integer :: n_k_all
+      integer, target :: nk_temp(1)
+      integer, allocatable, target :: nk_sum_flags_host(:)
+      integer :: i
+      integer :: j
+      integer :: k
+      integer :: ki
+      integer :: k1
+      integer :: k2
+      integer :: i2
+      integer :: j2
+      integer :: l
+      integer :: ii
+      integer :: jj
+      integer :: kk
+      integer :: i3
+      integer :: j3
+      integer :: i4
+      integer :: species_i
+      integer :: species_j
+      integer :: n_k
+!     Only rank 0 adds the volume half of the virial: it belongs to the cell,
+!     not to the pairs this rank owns, and the virial is summed over ranks.
+      integer, intent(in) :: rank
+      real(dp), intent(in) :: x_structure_factor(:)
+      real(dp), intent(in) :: structure_factor(:)
+      real(dp), intent(in) :: n_atoms_of_species(:)
+      real(dp), intent(in) :: pair_distribution_der(:, :)
+      real(dp), intent(inout), target :: forces0(:, :)
+      real(dp), intent(inout), target :: virial(1:3, 1:3)
+      character*32, intent(in) :: output
+      real(dp), allocatable, target :: prefactor(:)
+      real(dp), allocatable, target :: w_sf(:)
+      real(dp), allocatable, target :: all_scattering_factors(:)
+      real(dp), allocatable, target :: sf_parameters(:, :)
+      real(dp), allocatable, target :: structure_factor_der(:)
+      real(dp) :: r
+      real(dp) :: n_pc
+      real(dp) :: this_force(1:3)
+      real(dp) :: f
+      real(dp) :: wfaci
+      real(dp) :: wfacj
+      real(dp) :: temp(1:n_samples_sf)
+      real(dp) :: sth
+      real(dp) :: time(1:3)
+      real(dp), parameter :: pi = acos(-1.0)
+      logical, intent(in) :: partial_rdf
+      logical, intent(in) :: do_xrd
+      logical, intent(in) :: neutron
+      logical :: species_in_list
+      logical :: counted_1 = .false.
+      real(dp), allocatable, target :: xyz_k(:, :)
+      real(dp), allocatable, target :: Gk(:, :)
+      real(dp), allocatable, target :: Gka(:, :)
+      real(dp), allocatable, target :: dermat(:, :)
+      real(dp), allocatable, target :: fi(:, :)
+      real(dp), allocatable, target :: fi_temp(:, :)
+      real(dp), allocatable, target :: Gk_temp(:, :)
+      integer, allocatable, target :: k_list(:)
+      integer, allocatable, target :: i2_list(:)
+      integer, allocatable, target :: j2_list(:)
+      integer, allocatable, target :: ks_temp(:)
+
+      ! GPU VARIABLES
+      type(c_ptr) :: forces0_d
+      type(c_ptr) :: fi_d
+      type(c_ptr) :: w_d
+      type(c_ptr) :: virial_d
+      integer(c_size_t) :: st_forces0_d
+      integer(c_size_t) :: st_fi_d
+      integer(c_size_t) :: st_w_d
+      integer(c_size_t) :: st_virial_d
+      integer, intent(in) :: nk
+      type(c_ptr) :: cublas_handle
+      type(c_ptr) :: gpu_stream
+      type(c_ptr) :: nk_d
+      type(c_ptr) :: nk_flags_d
+      type(c_ptr) :: nk_flags_sum_d
+      type(c_ptr) :: k_index_d
+      type(c_ptr) :: j2_index_d
+      type(c_ptr) :: rjs_index_d
+      type(c_ptr) :: xyz_k_d
+      type(c_ptr) :: pair_distribution_partial_d
+      type(c_ptr) :: pair_distribution_partial_der_d
+      integer(c_size_t) :: st_nk_d
+      integer(c_size_t) :: st_k_index_d
+      integer(c_size_t) :: st_j2_index_d
+      integer(c_size_t) :: st_rjs
+      integer(c_size_t) :: st_pair_distribution_partial_d
+      integer(c_size_t) :: st_pair_distribution_partial_der_d
+      type(gpu_host_storage_type), intent(inout), target :: gpu_host_storage
+      logical, intent(in) :: gpu_low_memory
+
+      ! First allocate the pair correlation function array
+
+      n_sites = size(n_neigh)
+      n_pairs = size(neighbors_list)
+
+      allocate (prefactor(1:n_samples_sf))
+!     The weighted residual. Weighting it here is the whole change for the
+!     forces: it is the only thing the pattern's derivative is contracted
+!     against, so w_i^2 (y_i - y_exp_i) is exactly the gradient of
+!     gamma/2 * sum_i w_i^2 (y_i - y_exp_i)^2, which is what get_exp_energies
+!     computes with the same weights. Squared, so the file holds w.
+      prefactor = (structure_factor - y_exp)
+      if (present(w)) prefactor = w(1:n_samples_sf)*w(1:n_samples_sf)*prefactor
+
+      if (do_xrd) then
+         if (.not. neutron) then
+            allocate (sf_parameters(1:9, 1:n_species))
+            allocate (all_scattering_factors(1:n_samples_sf))
+
+            sf_parameters = 0.d0
+            do i = 1, size(species_types)
+               call get_scattering_factor_params(species_types(i), sf_parameters(1:9, i))
+            end do
+
+            do i = 1, n_samples_sf
+               call get_scattering_factor(wfaci, sf_parameters(1:9, species_1), x_structure_factor(i)/2.d0)
+               call get_scattering_factor(wfacj, sf_parameters(1:9, species_2), x_structure_factor(i)/2.d0)
+               all_scattering_factors(i) = wfaci*wfacj
+
+               if (trim(output) == "q*i(q)" .or. trim(output) == "q*F(q)") then
+                  ! we now handlw this case in preprocess experimental data
+                  ! output q * i(q) === q * F_x(q)
+                  sth = 0.d0
+                  do j = 1, n_species
+                     call get_scattering_factor(wfaci, sf_parameters(1:9, j), x_structure_factor(i)/2.d0)
                      sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci !* wfaci
                   end do
 
@@ -487,8 +1035,60 @@ contains
                   ! Output the total scattering functon, i(q) === F_x(q)
                   sth = 0.d0
                   do j = 1, n_species
-                     call get_neutron_scattering_length(species_types(j), wfacj)
+                     call get_scattering_factor(wfaci, sf_parameters(1:9, j), x_structure_factor(i)/2.d0)
                      sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci !* wfaci
+                  end do
+
+                  all_scattering_factors(i) = all_scattering_factors(i)/sth**2 !+ 1.d0
+
+               end if
+
+            end do
+         else
+            allocate (sf_parameters(1:9, 1:n_species))
+            allocate (all_scattering_factors(1:n_samples_sf))
+            do i = 1, n_samples_sf
+               call get_neutron_scattering_length(species_types(species_1), wfaci)
+               call get_neutron_scattering_length(species_types(species_2), wfacj)
+               all_scattering_factors(i) = wfaci*wfacj
+
+               if (trim(output) == "q*i(q)" .or. trim(output) == "q*F(q)") then
+                  ! we now handlw this case in preprocess experimental data
+                  ! output q * i(q) === q * F_x(q)
+                  sth = 0.d0
+                  do j = 1, n_species
+!                    Into wfaci, which is the variable the sum reads. It used to
+!                    land in wfacj while the sum kept adding wfaci, and wfaci
+!                    still held b of species_1 from above the loop -- so sth came
+!                    out as b(species_1) * sum_j x_j = b(species_1) rather than
+!                    the mean <b> = sum_j x_j b_j that the F(q) normalisation
+!                    calls for. The X-ray branch a few lines up has always
+!                    fetched into wfaci; so has the device path in
+!                    get_all_scattering_factors, which is why batched and
+!                    unbatched agreed to the last bit for xrd and not at all for
+!                    nd.
+                     call get_neutron_scattering_length(species_types(j), wfaci)
+                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci
+                  end do
+
+                  all_scattering_factors(i) = 2.d0*pi*x(i)*all_scattering_factors(i)/sth**2 !+ 1.d0
+
+               elseif (trim(output) == "F(q)" .or. trim(output) == "i(q)") then
+                  ! Output the total scattering functon, i(q) === F_x(q)
+                  sth = 0.d0
+                  do j = 1, n_species
+!                    Into wfaci, which is the variable the sum reads. It used to
+!                    land in wfacj while the sum kept adding wfaci, and wfaci
+!                    still held b of species_1 from above the loop -- so sth came
+!                    out as b(species_1) * sum_j x_j = b(species_1) rather than
+!                    the mean <b> = sum_j x_j b_j that the F(q) normalisation
+!                    calls for. The X-ray branch a few lines up has always
+!                    fetched into wfaci; so has the device path in
+!                    get_all_scattering_factors, which is why batched and
+!                    unbatched agreed to the last bit for xrd and not at all for
+!                    nd.
+                     call get_neutron_scattering_length(species_types(j), wfaci)
+                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci
                   end do
 
                   all_scattering_factors(i) = all_scattering_factors(i)/sth**2 !+ 1.d0
@@ -502,154 +1102,500 @@ contains
       end if
 
       ! First loop to get the number of valid k indexes
-!    call cpu_time(time(1))
-      n_k = 0
-      k = 0
-      do i = 1, n_sites
-         i2 = modulo(neighbors_list(k + 1) - 1, n_sites0) + 1
-         species_i = neighbor_species(k + 1)
-         k = k + 1
-         do j = 2, n_neigh(i)
-            k = k + 1
-            j2 = modulo(neighbors_list(k) - 1, n_sites0) + 1
-            species_j = neighbor_species(k)
+      call cpu_time(time(1))
 
-            if (((species_i /= species_1) .or. (species_j /= species_2))) then
-               if (.not. (species_i == species_2 .and. species_j == species_1)) cycle
-            end if
-
-            r = rjs(k) ! atom pair distance
-            if (r < 1e-3 .or. r > r_cut) cycle
-            if (r < r_min) cycle
-            if (r > r_max + kde_sigma*6.d0) cycle
-            if ((.not. all(xyz(1:3, k) == 0.d0)) .and. &
-                 & (.not. all(pair_distribution_der(1:n_samples, k) == 0.d0))) then
-               n_k = n_k + 1
+!     Each pair's force is its displacement times one sum over the pdf
+!     samples, -2 c sum_s w_s dg_s/dr_k, with w = S^T (residual x scattering
+!     factor): the sinc transform, the scattering factors and the residual
+!     folded into one vector. A samples x pairs matrix used to be formed per
+!     component, multiplied by S and contracted with the residual.
+      allocate (w_sf(1:n_samples))
+      do l = 1, n_samples
+         w_sf(l) = 0.d0
+         do i = 1, n_samples_sf
+            if (do_xrd) then
+               w_sf(l) = w_sf(l) + sinc_factor_matrix(i, l)*prefactor(i)*all_scattering_factors(i)
+            else
+               w_sf(l) = w_sf(l) + sinc_factor_matrix(i, l)*prefactor(i)
             end if
          end do
       end do
-      ! call cpu_time(time(2))
-      ! print *, " Time first loop = ", time(2) - time(1)
 
-      ! print *, " Structure factor forces Matrix: ", species_1, species_2
-      ! write(*, '(A,1X,F7.4,1X,A)') "Gb/core: SFM = ", dfloat(n_k * ( 2 * n_samples + 6 + n_samples_sf ))&
-      !            & * 8.d0 / (dfloat(1024*1024*1024)), " Gb  |"
+!     Low memory keeps the pair arrays on the host between the pdf and here.
+      if (gpu_low_memory) then
+         call gpu_malloc_async(pair_distribution_partial_der_d, st_pair_distribution_partial_der_d, gpu_stream)
+         call cpy_htod(c_loc(gpu_host_storage%pair_distribution_partial_der_h), pair_distribution_partial_der_d, &
+                       st_pair_distribution_partial_der_d, gpu_stream)
+         st_rjs = int(nk, c_size_t)*c_double
+         call gpu_malloc_async(xyz_k_d, 3*st_rjs, gpu_stream)
+         call cpy_htod(c_loc(gpu_host_storage%xyz_k_h), xyz_k_d, 3*st_rjs, gpu_stream)
+         call gpu_malloc_async(j2_index_d, st_k_index_d, gpu_stream)
+         call cpy_htod(c_loc(gpu_host_storage%j2_index_h), j2_index_d, st_k_index_d, gpu_stream)
+      end if
 
-      allocate (k_list(1:n_k))
-      allocate (j2_list(1:n_k))
-      allocate (xyz_k(1:3, 1:n_k))
-      allocate (Gk(1:n_samples, 1:n_k))
-      allocate (Gka(1:n_samples, 1:n_k))
-      allocate (fi(1:n_k, 1:3)) ! We use the opposite dimensions for non temporary arrays
-      allocate (dermat(1:n_samples_sf, 1:n_k))
+      st_fi_d = int(nk, c_size_t)*3*c_double
+      call gpu_malloc_async(fi_d, st_fi_d, gpu_stream)
+      st_w_d = int(n_samples, c_size_t)*c_double
+      call gpu_malloc_async(w_d, st_w_d, gpu_stream)
+      call cpy_htod(c_loc(w_sf), w_d, st_w_d, gpu_stream)
+      call gpu_xrd_pair_forces(nk, n_samples, w_d, pair_distribution_partial_der_d, c_factor, xyz_k_d, fi_d, gpu_stream)
+      call gpu_free_async(w_d, gpu_stream)
+      if (gpu_low_memory) call gpu_free_async(pair_distribution_partial_der_d, gpu_stream)
 
-      ! [sinc_factor_matrix] = n_samples_sf * n_samples_pc  ( N x M )
-      ! [g_ab]               = n_samples_pc * n_dim_partial ( M x K )
-      ! [S_ab]               = n_samples_sf * n_dim_partial ( N x K )
-      ! S_ab = [sinc_factor_matrix] x [g_ab - 1]
-      !      = ( N x M ) . ( M x K ) -> ( N x K )
-      ! alpha * (A * B) + beta * C
-      ! A === sinc_factor_partial
-      ! B === [g_ab - 1]
-      ! C === S_ab
-      !   TRANS_A, TRANS_B  N_ROWS_A  N_COLS_B  N_COLS_A ( == N_ROWS_B ) alpha,
-      !                                                   A,  first_dim_A,    B,      first_dim_B,  beta,  C, first_dim_C
+      st_forces0_d = int(size(forces0, 2), c_size_t)*size(forces0, 1)*c_double
+      call gpu_malloc_async(forces0_d, st_forces0_d, gpu_stream)
+      call cpy_htod(c_loc(forces0), forces0_d, st_forces0_d, gpu_stream)
 
-      ! We will eventually do sinc_factor_matrix * Gk
+      st_virial_d = int(9, c_size_t)*c_double
+      call gpu_malloc_async(virial_d, st_virial_d, gpu_stream)
+      call cpy_htod(c_loc(virial), virial_d, st_virial_d, gpu_stream)
 
-      ! Now we loop again to allocate the arrays
-!    call cpu_time(time(1))
-      n_k = 0
-      k = 0
-      do i = 1, n_sites
-         i2 = modulo(neighbors_list(k + 1) - 1, n_sites0) + 1
-         species_i = neighbor_species(k + 1)
-         k = k + 1
-         do j = 2, n_neigh(i)
-            k = k + 1
-            j2 = modulo(neighbors_list(k) - 1, n_sites0) + 1
-            species_j = neighbor_species(k)
+      call gpu_exp_force_virial_collection(nk, size(forces0, 2), forces0_d, energy_scale, fi_d, &
+                                           j2_index_d, virial_d, xyz_k_d, gpu_stream)
 
-            if (((species_i /= species_1) .or. (species_j /= species_2))) then
-               if (.not. (species_i == species_2 .and. species_j == species_1)) cycle
-            end if
+      call cpy_dtoh(forces0_d, c_loc(forces0), st_forces0_d, gpu_stream)
+      call cpy_dtoh(virial_d, c_loc(virial), st_virial_d, gpu_stream)
 
-            r = rjs(k) ! atom pair distance
-            if (r < 1e-3 .or. r > r_cut) cycle
-            if (r < r_min) cycle
-            if (r > r_max + kde_sigma*6.d0) cycle
-            if ((.not. all(xyz(1:3, k) == 0.d0)) .and. &
-                 & (.not. all(pair_distribution_der(1:n_samples, k) == 0.d0))) then
-               n_k = n_k + 1
-               k_list(n_k) = k
-               j2_list(n_k) = j2
-               xyz_k(1:3, n_k) = xyz(1:3, k)
-               Gk(1:n_samples, n_k) = -2.d0*c_factor*pair_distribution_der(1:n_samples, k)
-            end if
-         end do
-      end do
-!    call cpu_time(time(2))
-!    print *, " Time allocation loop = ", time(2) - time(1)
+      call gpu_free_async(forces0_d, gpu_stream)
+      call gpu_free_async(fi_d, gpu_stream)
+      call gpu_free_async(virial_d, gpu_stream)
+      if (gpu_low_memory) then
+         call gpu_free_async(j2_index_d, gpu_stream)
+         call gpu_free_async(xyz_k_d, gpu_stream)
+      end if
 
-!    call cpu_time(time(1))
-      do i = 1, 3
+!     The device kernel accumulated the pair half of the virial, and the copy
+!     back is asynchronous: the host cannot add to virial until it has drained.
+      call gpu_stream_sync(gpu_stream)
 
-         do j = 1, n_samples
-            Gka(j, :) = xyz_k(i, :)*Gk(j, :)
-         end do
+      if (do_xrd) then
+         call add_structure_factor_volume_virial(virial, rank, energy_scale, c_factor,&
+              & prefactor, sinc_factor_matrix, n_samples, n_samples_sf, all_scattering_factors)
+      else
+         call add_structure_factor_volume_virial(virial, rank, energy_scale, c_factor,&
+              & prefactor, sinc_factor_matrix, n_samples, n_samples_sf)
+      end if
 
-         call dgemm("N", "N", n_samples_sf, n_k, n_samples, 1.d0, sinc_factor_matrix, n_samples_sf,&
-           & Gka, n_samples, 0.d0,&
-           & dermat, n_samples_sf)
-         ! call my_dgemm(sinc_factor_matrix(1:n_samples_sf, 1:n_samples),&
-         !      & Gka(1:n_samples,1:n_k), dermat(1:n_samples_sf,1:n_k),&
-         !      & n_samples_sf, n_k, n_samples)
+      if (do_xrd) deallocate (all_scattering_factors)
+      if (do_xrd) deallocate (sf_parameters)
+      deallocate (prefactor, w_sf)
 
-         !dermat = matmul(sinc_factor_matrix, Gka)
+      call gpu_meminfo()
+   end subroutine get_structure_factor_forces_matrix
 
-         if (do_xrd) then
-            do j = 1, n_k
-               dermat(1:n_samples_sf, j) = all_scattering_factors*dermat(1:n_samples_sf, j)
+   ! subroutine get_all_scattering_factors(&
+   !      all_scattering_factors, do_xrd, neutron, n_species,&
+   !      & species_types, x, x_structure_factor, output, n_samples_sf,&
+   !      & n_atoms_of_species, species_1, species_2)
+   !   implicit none
+   !   logical, intent(in) :: do_xrd, neutron
+   !   integer, intent(in) :: n_species, n_samples_sf, species_1, species_2
+   !   real(dp), allocatable, intent(in) :: x_structure_factor(:), n_atoms_of_species(:), x(:)
+   !   real(dp), allocatable :: sf_parameters(:,:)
+   !   real(dp), intent(out) :: all_scattering_factors(:)
+   !   character*8, allocatable, intent(in) :: species_types(:)
+   !   character*32, intent(in) :: output
+   !   real(dp), parameter :: pi = acos(-1.0)
+   !   real(dp) :: sth, wfaci, wfacj
+   !   integer :: i, j
+
+   !            if ( trim(output) == "q*i(q)" .or. trim(output) == "q*F(q)")then
+   !               sth = 0.d0
+   !               do j = 1, n_species
+   !                  call get_scattering_factor(wfaci, sf_parameters(1:9,j), x_structure_factor(i)/2.d0)
+   !                  sth = sth + ( n_atoms_of_species(j) / dfloat(n_sites0) ) * wfaci !* wfaci
+   !               end do
+
+   !               all_scattering_factors(i) =  2.d0 * pi * x(i) * all_scattering_factors(i) / sth**2 !+ 1.d0
+
+   !            elseif( trim(output) == "F(q)" .or. trim(output) == "i(q)")then
+   !               ! Output the total scattering functon, i(q) === F_x(q)
+   !               sth = 0.d0
+   !               do j = 1, n_species
+   !                  call get_scattering_factor(wfaci, sf_parameters(1:9,j), x_structure_factor(i)/2.d0)
+   !                  sth = sth + ( n_atoms_of_species(j) / dfloat(n_sites0) ) * wfaci !* wfaci
+   !               end do
+
+   !               all_scattering_factors(i) = all_scattering_factors(i) / sth**2 !+ 1.d0
+
+   !         end do
+   !      else
+   !         allocate( sf_parameters(1:9,1:n_species) )
+   !         allocate( all_scattering_factors(1:n_samples_sf) )
+   !         do i = 1, n_samples_sf
+   !            call get_neutron_scattering_length(species_types(species_1), wfaci)
+   !            call get_neutron_scattering_length(species_types(species_2), wfacj)
+   !            all_scattering_factors(i) = wfaci * wfacj
+
+   !            if ( trim(output) == "q*i(q)" .or. trim(output) == "q*F(q)")then
+   !               ! we now handlw this case in preprocess experimental data
+   !               ! output q * i(q) === q * F_x(q)
+   !               sth = 0.d0
+   !               do j = 1, n_species
+   !                  call get_neutron_scattering_length(species_types(j), wfacj)
+   !                  sth = sth + ( n_atoms_of_species(j) / dfloat(n_sites0) ) * wfaci !* wfaci
+   !               end do
+
+   !               all_scattering_factors(i) =  2.d0 * pi * x(i) * all_scattering_factors(i) / sth**2 !+ 1.d0
+
+   !            elseif( trim(output) == "F(q)" .or. trim(output) == "i(q)")then
+   !               ! Output the total scattering functon, i(q) === F_x(q)
+   !               sth = 0.d0
+   !               do j = 1, n_species
+   !                  call get_neutron_scattering_length(species_types(j), wfacj)
+   !                  sth = sth + ( n_atoms_of_species(j) / dfloat(n_sites0) ) * wfaci !* wfaci
+   !               end do
+
+   !               all_scattering_factors(i) = all_scattering_factors(i) / sth**2 !+ 1.d0
+
+   ! subroutine gpu_get_structure_factor_forces_matrix(energy_scale,  forces0, virial,  &
+   !      x_structure_factor, structure_factor, r_cut, species_1,&
+   !      & species_2,  pair_distribution_der, partial_rdf, kde_sigma,&
+   !      & c_factor, sinc_factor_matrix, n_dim_idx, do_xrd, output, n_atoms_of_species, neutron, cublas_handle, gpu_stream,&
+   !      & nk, nk_d, k_index_d, j2_index_d, xyz_k_d, pair_distribution_partial_d, pair_distribution_partial_der_d, &
+   !      & st_nk_d, st_k_index_d, st_j2_index_d, st_pair_distribution_partial_d, st_pair_distribution_partial_der_d&
+   !      , gpu_host_storage, gpu_low_memory)
+   !   implicit none
+   !   real(dp),  intent(in), target :: rjs(:), xyz(:,:), y_exp(:), energy_scale,  kde_sigma, c_factor, sinc_factor_matrix(:,:), x(:)
+   !   integer, intent(in) :: n_sites0, n_samples_sf, n_species
+   !   character*8, allocatable, intent(in) :: species_types(:)
+   !   real(dp) :: r_min, r_max, r_cut, alpha, beta
+   !   integer, intent(in), target :: neighbors_list(:), n_neigh(:), neighbor_species(:), species(:)
+   !   integer, intent(in) :: n_samples, species_1, species_2, n_dim_idx, i_beg, i_end
+   !   integer :: n_sites, n_pairs, count, count_species_1, n_k_all
+   !   integer, target :: nk_temp(1)
+   !   integer, allocatable, target :: nk_sum_flags_host(:)
+   !   integer :: i, j, k, ki, k1, k2,  i2, j2, l, ii, jj, kk, i3, j3, i4,  species_i, species_j, n_k
+   !   real(dp),  intent(in) :: x_structure_factor(:), structure_factor(:), n_atoms_of_species(:)
+   !   real(dp),  intent(in) :: pair_distribution_der(:,:)
+   !   real(dp),  intent(inout), target :: forces0(:,:), virial(1:3,1:3)
+   !   character*32, intent(in) :: output
+   !   real(dp), allocatable, target ::  prefactor(:), all_scattering_factors(:), sf_parameters(:,:), structure_factor_der(:)
+   !   real(dp) :: r, n_pc, this_force(1:3), f, wfaci, wfacj, temp(1:n_samples_sf), sth, time(1:3)
+   !   real(dp), parameter :: pi = acos(-1.0)
+   !   logical, intent(in) :: partial_rdf, do_xrd, neutron
+   !   logical :: species_in_list, counted_1=.false.
+   !   real(dp), allocatable, target ::  xyz_k(:,:), Gk(:,:), Gka(:,:), dermat(:,:), fi(:,:), fi_temp(:,:), Gk_temp(:,:)
+   !   integer, allocatable, target :: k_list(:), i2_list(:), j2_list(:), ks_temp(:)
+
+   !   ! GPU VARIABLES
+   !   type(c_ptr) :: forces0_d, fi_d, virial_d, &
+   !        & dermat_d, prefactor_d, all_scattering_factors_d,&
+   !        & sinc_factor_matrix_d, Gka_d, Gk_d
+   !   integer(c_size_t) :: st_forces0_d, st_fi_d,&
+   !        & st_virial_d, st_dermat_d, st_prefactor_d,&
+   !        & st_all_scattering_factors_d , st_sinc_factor_matrix_d,&
+   !        & st_Gka_d, st_Gk_d
+   !   integer, intent(in) :: nk
+   !   type(c_ptr) :: cublas_handle, gpu_stream
+   !   type(c_ptr) :: nk_d, nk_flags_d, nk_flags_sum_d, k_index_d, j2_index_d, rjs_index_d, xyz_k_d, pair_distribution_partial_d, pair_distribution_partial_der_d
+   !   integer(c_size_t) :: st_nk_d, st_k_index_d, st_j2_index_d, st_rjs, st_pair_distribution_partial_d, st_pair_distribution_partial_der_d
+   !   type( gpu_host_storage_type ), intent(inout),  target :: gpu_host_storage
+   !   logical, intent(in) :: gpu_low_memory
+
+   !   ! First allocate the pair correlation function array
+
+   !   ! First loop to get the number of valid k indexes
+   !   call cpu_time(time(1))
+
+   !   !    call gpu_device_sync()
+   !   call gpu_set_Gk( nk, n_samples, k_index_d, Gk_d, pair_distribution_partial_der_d, c_factor, gpu_stream   )
+   !   call gpu_meminfo()
+
+   !      call gpu_device_sync()
+   !      call gpu_dgemm_n_n(n_samples_sf, nk, n_samples, alpha, sinc_factor_matrix_d, n_samples_sf,&
+   !           & Gka_d, n_samples, beta, dermat_d, n_samples_sf, cublas_handle)
+   !      !       call gpu_device_sync()
+
+   !      if( do_xrd )then
+   !         call gpu_hadamard_vec_mat_product(n_samples_sf, nk, all_scattering_factors_d, dermat_d, gpu_stream )
+   !         !          call gpu_device_sync()
+   !      end if
+
+   !      call gpu_get_fi_dgemv( i, n_samples_sf, nk, dermat_d, prefactor_d, fi_d, cublas_handle, gpu_stream )
+   !      !       call gpu_device_sync()
+
+   !   call gpu_exp_force_virial_collection( nk, forces0_d, energy_scale,  fi_d,&
+   !        j2_index_d,  virial_d,  xyz_k_d, gpu_stream )
+
+   !   call gpu_free_async(forces0_d,  gpu_stream)
+   !   call gpu_free_async(fi_d,       gpu_stream)
+   !   call gpu_free(virial_d)
+   !   if (do_xrd) deallocate( all_scattering_factors )
+   !   if (do_xrd) deallocate( sf_parameters )
+   !   deallocate(prefactor)
+   !   !       call gpu_stream_sync(gpu_stream)
+#else
+   subroutine get_structure_factor_forces_matrix(n_sites0, energy_scale, x, y_exp, forces0, virial,  &
+        & neighbors_list, n_neigh, neighbor_species, species_types, rjs, xyz, r_min,&
+        & r_max, n_samples, n_samples_sf, n_species, x_structure_factor, structure_factor, r_cut, species_1,&
+        & species_2, pair_distribution_der, partial_rdf, kde_sigma,&
+        & c_factor, sinc_factor_matrix, n_dim_idx, do_xrd, output, n_atoms_of_species, neutron, rank, lp, w)
+      implicit none
+!     Per-sample weights on the residual, entering SQUARED, so that this is
+!     exactly the gradient of the weighted energy get_exp_energies computes with
+!     the same array. Absent means unweighted, bit for bit.
+      real(dp), intent(in), optional :: w(:)
+      real(dp), intent(in) :: rjs(:)
+      real(dp), intent(in) :: xyz(:, :)
+      real(dp), intent(in) :: y_exp(:)
+      real(dp), intent(in) :: energy_scale
+      real(dp), intent(in) :: kde_sigma
+      real(dp), intent(in) :: c_factor
+      real(dp), intent(in) :: sinc_factor_matrix(:, :)
+      real(dp), intent(in) :: x(:)
+      integer, intent(in) :: n_sites0
+      integer, intent(in) :: n_samples_sf
+      integer, intent(in) :: n_species
+      character*8, allocatable, intent(in) :: species_types(:)
+      real(dp) :: r_min
+      real(dp) :: r_max
+      real(dp) :: r_cut
+      integer, intent(in) :: neighbors_list(:)
+      integer, intent(in) :: n_neigh(:)
+      integer, intent(in) :: neighbor_species(:)
+      integer, intent(in) :: n_samples
+      integer, intent(in) :: species_1
+      integer, intent(in) :: species_2
+      integer, intent(in) :: n_dim_idx
+      integer :: n_sites
+      integer :: n_pairs
+      integer :: count
+      integer :: count_species_1
+      integer :: i
+      integer :: j
+      integer :: k
+      integer :: ki
+      integer :: k1
+      integer :: k2
+      integer :: i2
+      integer :: j2
+      integer :: l
+      integer :: ii
+      integer :: jj
+      integer :: kk
+      integer :: i3
+      integer :: j3
+      integer :: i4
+      integer :: species_i
+      integer :: species_j
+      integer :: n_k
+!     Only rank 0 adds the volume half of the virial: it belongs to the cell,
+!     not to the pairs this rank owns, and the virial is summed over ranks.
+      integer, intent(in) :: rank
+      real(dp), intent(in) :: x_structure_factor(:)
+      real(dp), intent(in) :: structure_factor(:)
+      real(dp), intent(in) :: n_atoms_of_species(:)
+      real(dp), intent(in) :: pair_distribution_der(:, :)
+      real(dp), intent(inout) :: forces0(:, :)
+      real(dp), intent(inout) :: virial(1:3, 1:3)
+      character*32, intent(in) :: output
+!     The Lorentz-polarization weight on the q grid, when the caller applied
+!     one to the pattern. Absent means no weight.
+      real(dp), intent(in), optional :: lp(:)
+      real(dp), allocatable :: prefactor(:)
+      real(dp), allocatable :: all_scattering_factors(:)
+      real(dp), allocatable :: sf_parameters(:, :)
+      real(dp), allocatable :: structure_factor_der(:)
+      real(dp) :: r
+      real(dp) :: n_pc
+      real(dp) :: this_force(1:3)
+      real(dp) :: f
+      real(dp) :: wfaci
+      real(dp) :: wfacj
+      real(dp) :: temp(1:n_samples_sf)
+      real(dp) :: sth
+      real(dp) :: time(1:3)
+      real(dp), parameter :: pi = acos(-1.0)
+      logical, intent(in) :: partial_rdf
+      logical, intent(in) :: do_xrd
+      logical, intent(in) :: neutron
+      logical :: species_in_list
+      logical :: counted_1 = .false.
+      real(dp), allocatable :: w_r(:)
+
+      ! First allocate the pair correlation function array
+
+      n_sites = size(n_neigh)
+      n_pairs = size(neighbors_list)
+
+      allocate (prefactor(1:n_samples_sf))
+      prefactor = (structure_factor - y_exp)
+      if (present(w)) prefactor = w(1:n_samples_sf)*w(1:n_samples_sf)*prefactor
+
+      if (do_xrd) then
+         if (.not. neutron) then
+            allocate (sf_parameters(1:9, 1:n_species))
+            allocate (all_scattering_factors(1:n_samples_sf))
+
+            sf_parameters = 0.d0
+            do i = 1, size(species_types)
+               call get_scattering_factor_params(species_types(i), sf_parameters(1:9, i))
             end do
+
+            do i = 1, n_samples_sf
+               call get_scattering_factor(wfaci, sf_parameters(1:9, species_1), x_structure_factor(i)/2.d0)
+               call get_scattering_factor(wfacj, sf_parameters(1:9, species_2), x_structure_factor(i)/2.d0)
+               all_scattering_factors(i) = wfaci*wfacj
+
+               if (trim(output) == "q*i(q)" .or. trim(output) == "q*F(q)") then
+                  ! we now handlw this case in preprocess experimental data
+                  ! output q * i(q) === q * F_x(q)
+                  sth = 0.d0
+                  do j = 1, n_species
+                     call get_scattering_factor(wfaci, sf_parameters(1:9, j), x_structure_factor(i)/2.d0)
+                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci !* wfaci
+                  end do
+
+                  all_scattering_factors(i) = 2.d0*pi*x(i)*all_scattering_factors(i)/sth**2 !+ 1.d0
+
+               elseif (trim(output) == "F(q)" .or. trim(output) == "i(q)") then
+                  ! Output the total scattering functon, i(q) === F_x(q)
+                  sth = 0.d0
+                  do j = 1, n_species
+                     call get_scattering_factor(wfaci, sf_parameters(1:9, j), x_structure_factor(i)/2.d0)
+                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci !* wfaci
+                  end do
+
+                  all_scattering_factors(i) = all_scattering_factors(i)/sth**2 !+ 1.d0
+
+               end if
+
+            end do
+         else
+            allocate (sf_parameters(1:9, 1:n_species))
+            allocate (all_scattering_factors(1:n_samples_sf))
+            do i = 1, n_samples_sf
+               call get_neutron_scattering_length(species_types(species_1), wfaci)
+               call get_neutron_scattering_length(species_types(species_2), wfacj)
+               all_scattering_factors(i) = wfaci*wfacj
+
+               if (trim(output) == "q*i(q)" .or. trim(output) == "q*F(q)") then
+                  ! we now handlw this case in preprocess experimental data
+                  ! output q * i(q) === q * F_x(q)
+                  sth = 0.d0
+                  do j = 1, n_species
+!                    Into wfaci, which is the variable the sum reads. It used to
+!                    land in wfacj while the sum kept adding wfaci, and wfaci
+!                    still held b of species_1 from above the loop -- so sth came
+!                    out as b(species_1) * sum_j x_j = b(species_1) rather than
+!                    the mean <b> = sum_j x_j b_j that the F(q) normalisation
+!                    calls for. The X-ray branch a few lines up has always
+!                    fetched into wfaci; so has the device path in
+!                    get_all_scattering_factors, which is why batched and
+!                    unbatched agreed to the last bit for xrd and not at all for
+!                    nd.
+                     call get_neutron_scattering_length(species_types(j), wfaci)
+                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci
+                  end do
+
+                  all_scattering_factors(i) = 2.d0*pi*x(i)*all_scattering_factors(i)/sth**2 !+ 1.d0
+
+               elseif (trim(output) == "F(q)" .or. trim(output) == "i(q)") then
+                  ! Output the total scattering functon, i(q) === F_x(q)
+                  sth = 0.d0
+                  do j = 1, n_species
+!                    Into wfaci, which is the variable the sum reads. It used to
+!                    land in wfacj while the sum kept adding wfaci, and wfaci
+!                    still held b of species_1 from above the loop -- so sth came
+!                    out as b(species_1) * sum_j x_j = b(species_1) rather than
+!                    the mean <b> = sum_j x_j b_j that the F(q) normalisation
+!                    calls for. The X-ray branch a few lines up has always
+!                    fetched into wfaci; so has the device path in
+!                    get_all_scattering_factors, which is why batched and
+!                    unbatched agreed to the last bit for xrd and not at all for
+!                    nd.
+                     call get_neutron_scattering_length(species_types(j), wfaci)
+                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci
+                  end do
+
+                  all_scattering_factors(i) = all_scattering_factors(i)/sth**2 !+ 1.d0
+
+               end if
+
+            end do
+
          end if
 
-         ! Now we take the dot products by matrix vector
-         call dgemv("T", n_samples_sf, n_k, 1.d0, dermat, n_samples_sf,&
-              &  prefactor, 1, 0.d0, fi(:, i), 1)
+!        See the note in get_structure_factor_forces: the pattern the energy
+!        is built from carries lp(q), so its gradient carries the same weight.
+         if (present(lp)) all_scattering_factors = lp*all_scattering_factors
 
-      end do
-!    call cpu_time(time(2))
-!    print *, " Time Matrix loop = ", time(2) - time(1)
+      end if
 
-!    call cpu_time(time(1))
-      do j = 1, n_k
-         this_force(1:3) = energy_scale*fi(j, 1:3)
-         forces0(1:3, j2_list(j)) = forces0(1:3, j2_list(j)) + this_force(1:3)
+!     The energy reaches a pair only through w = S^T (prefactor * f(q)), one
+!     weight per r sample, so each pair's force is a dot product with its
+!     pdf derivative rather than a row of a pairs x samples matrix product.
+      allocate (w_r(1:n_samples))
+      if (do_xrd) then
+         temp = prefactor*all_scattering_factors
+      else
+         temp = prefactor
+      end if
+      call dgemv("T", n_samples_sf, n_samples, 1.d0, sinc_factor_matrix, n_samples_sf,&
+           & temp, 1, 0.d0, w_r, 1)
 
-         do k1 = 1, 3
-            do k2 = 1, 3
-               virial(k1, k2) = virial(k1, k2) + 0.5d0*(this_force(k1)*xyz(k2, k) + this_force(k2)*xyz(k1, k))
+      k = 0
+      do i = 1, n_sites
+         species_i = neighbor_species(k + 1)
+         k = k + 1
+         do j = 2, n_neigh(i)
+            k = k + 1
+            species_j = neighbor_species(k)
+
+            if (((species_i /= species_1) .or. (species_j /= species_2))) then
+               if (.not. (species_i == species_2 .and. species_j == species_1)) cycle
+            end if
+
+            r = rjs(k)
+            if (r < 1e-3 .or. r > r_cut) cycle
+            if (r < r_min) cycle
+            if (r > r_max + kde_sigma*6.d0) cycle
+
+            j2 = modulo(neighbors_list(k) - 1, n_sites0) + 1
+            f = -2.d0*c_factor*dot_product(w_r, pair_distribution_der(1:n_samples, k))
+            this_force(1:3) = energy_scale*f*xyz(1:3, k)
+            forces0(1:3, j2) = forces0(1:3, j2) + this_force(1:3)
+
+!           See the note in get_structure_factor_forces: 0.25 is 0.5 to
+!           symmetrise, times 0.5 because the pairs are ordered and the
+!           reversed pair reproduces this term rather than adding a new one.
+            do k1 = 1, 3
+               do k2 = 1, 3
+                  virial(k1, k2) = virial(k1, k2) + 0.25d0*(this_force(k1)*xyz(k2, k) + this_force(k2)*xyz(k1, k))
+               end do
             end do
          end do
       end do
-!    call cpu_time(time(2))
-!    print *, " Time Forces loop = ", time(2) - time(1)
-!    print *, " "
 
-      deallocate (dermat, fi, Gka, Gk, xyz_k, j2_list, k_list)
+      if (do_xrd) then
+         call add_structure_factor_volume_virial(virial, rank, energy_scale, c_factor,&
+              & prefactor, sinc_factor_matrix, n_samples, n_samples_sf, all_scattering_factors)
+      else
+         call add_structure_factor_volume_virial(virial, rank, energy_scale, c_factor,&
+              & prefactor, sinc_factor_matrix, n_samples, n_samples_sf)
+      end if
+
+      deallocate (w_r)
       if (do_xrd) deallocate (all_scattering_factors)
       if (do_xrd) deallocate (sf_parameters)
       deallocate (prefactor)
 
    end subroutine get_structure_factor_forces_matrix
+#endif
 
    subroutine my_dgemm(A, B, C, M, N, K)
       implicit none
-      real*8, intent(in) :: A(:, :), B(:, :)
-      real*8, intent(out) :: C(:, :)
-      integer, intent(in) :: N, M, K
-      real*8 :: temp
-      integer :: i, j, l
+      real(dp), intent(in) :: A(:, :)
+      real(dp), intent(in) :: B(:, :)
+      real(dp), intent(out) :: C(:, :)
+      integer, intent(in) :: N
+      integer, intent(in) :: M
+      integer, intent(in) :: K
+      real(dp) :: temp
+      integer :: i
+      integer :: j
+      integer :: l
       ! A = M x K
       ! B = K x N
       ! C = M x N
@@ -671,22 +1617,60 @@ contains
         & species_2, pair_distribution_der, partial_rdf, kde_sigma,&
         & c_factor, rho, output)
       implicit none
-      real*8, intent(in) :: rjs(:), xyz(:, :), x(:), y_exp(:), energy_scale, kde_sigma, c_factor
+      real(dp), intent(in) :: rjs(:)
+      real(dp), intent(in) :: xyz(:, :)
+      real(dp), intent(in) :: x(:)
+      real(dp), intent(in) :: y_exp(:)
+      real(dp), intent(in) :: energy_scale
+      real(dp), intent(in) :: kde_sigma
+      real(dp), intent(in) :: c_factor
       integer, intent(in) :: n_sites0
-      real*8 :: r_min, r_max, r_cut
-      integer, intent(in) :: neighbors_list(:), n_neigh(:), neighbor_species(:)
-      integer, intent(in) :: n_samples, species_1, species_2
-      integer :: n_sites, n_pairs, count, count_species_1
-      integer :: i, j, k, ki, k1, k2, i2, j2, l, ii, jj, kk, i3, j3, i4, species_i, species_j
+      real(dp) :: r_min
+      real(dp) :: r_max
+      real(dp) :: r_cut
+      integer, intent(in) :: neighbors_list(:)
+      integer, intent(in) :: n_neigh(:)
+      integer, intent(in) :: neighbor_species(:)
+      integer, intent(in) :: n_samples
+      integer, intent(in) :: species_1
+      integer, intent(in) :: species_2
+      integer :: n_sites
+      integer :: n_pairs
+      integer :: count
+      integer :: count_species_1
+      integer :: i
+      integer :: j
+      integer :: k
+      integer :: ki
+      integer :: k1
+      integer :: k2
+      integer :: i2
+      integer :: j2
+      integer :: l
+      integer :: ii
+      integer :: jj
+      integer :: kk
+      integer :: i3
+      integer :: j3
+      integer :: i4
+      integer :: species_i
+      integer :: species_j
       character*32, intent(in) :: output
-      real*8, intent(in) :: pair_distribution(1:n_samples), rho
-      real*8, intent(in) :: pair_distribution_der(:, :)
-      real*8, intent(inout) :: forces0(:, :), virial(1:3, 1:3)
-      real*8, allocatable ::  prefactor(:)
-      real*8 :: r, n_pc, this_force(1:3), f, temp(1:n_samples)
-      real*8, parameter :: pi = acos(-1.0)
+      real(dp), intent(in) :: pair_distribution(1:n_samples)
+      real(dp), intent(in) :: rho
+      real(dp), intent(in) :: pair_distribution_der(:, :)
+      real(dp), intent(inout) :: forces0(:, :)
+      real(dp), intent(inout) :: virial(1:3, 1:3)
+      real(dp), allocatable :: prefactor(:)
+      real(dp) :: r
+      real(dp) :: n_pc
+      real(dp) :: this_force(1:3)
+      real(dp) :: f
+      real(dp) :: temp(1:n_samples)
+      real(dp), parameter :: pi = acos(-1.0)
       logical, intent(in) :: partial_rdf
-      logical :: species_in_list, counted_1 = .false.
+      logical :: species_in_list
+      logical :: counted_1 = .false.
       ! First allocate the pair correlation function array
 
       n_sites = size(n_neigh)
@@ -762,9 +1746,16 @@ contains
                !             Sign is plus because this force is acting on j2. Factor of one is because this is
                !             derived from a local energy
                !              virial = virial + dot_product(this_force(1:3), xyz(1:3,k))
+               !
+               !             See the note in get_structure_factor_forces for the
+               !             0.25: this loop runs over ordered pairs, and
+               !             sum_a F_a (x) r_a has one term per unordered pair.
+               !             The cell half of this observable's virial -- the pair
+               !             distribution is normalised by V -- is added by the
+               !             caller, which holds the assembled pattern.
                do k1 = 1, 3
                   do k2 = 1, 3
-                     virial(k1, k2) = virial(k1, k2) + 0.5d0*(this_force(k1)*xyz(k2, k) + this_force(k2)*xyz(k1, k))
+                     virial(k1, k2) = virial(k1, k2) + 0.25d0*(this_force(k1)*xyz(k2, k) + this_force(k2)*xyz(k1, k))
                   end do
                end do
             end if
@@ -779,21 +1770,73 @@ contains
    subroutine get_pair_distribution(n_sites0, &
         & neighbors_list, n_neigh, neighbor_species, rjs, xyz, r_min, r_max, n_samples, x,&
         & pair_distribution, r_cut, return_histogram,&
-        & partial_rdf, species_1, species_2, kde_sigma, rho, do_derivatives, pair_distribution_der, n_dim_idx, j_beg, j_end)
+        & partial_rdf, species_1, species_2, kde_sigma, rho, do_derivatives, &
+        & pair_distribution_der, n_dim_idx, j_beg, j_end, der_scale)
       implicit none
-      real*8, intent(in) :: rjs(:), kde_sigma, rho, xyz(:, :)
-      real*8 :: r_min, r_max, r_cut
-      integer, intent(in) :: neighbors_list(:), n_neigh(:), neighbor_species(:)
-      integer, intent(in) :: n_sites0, n_samples, species_1, species_2, n_dim_idx, j_beg, j_end
-      integer :: n_sites, n_pairs, count, count_species_1
-      integer :: i, j, k, ki, i2, j2, l, ii, jj, kk, i3, j3, i4, ind_bin_l, ind_bin_h, species_i, species_j
-      real*8, intent(inout) :: pair_distribution(1:n_samples), x(1:n_samples)
-      real*8, intent(inout), allocatable :: pair_distribution_der(:, :, :)
-      real*8, allocatable :: bin_edges(:), dV(:), kde(:)
-      real*8 :: r, n_pc, ri_vec(1:3), rj_vec(1:3)
-      real*8, parameter :: pi = acos(-1.0)
-      logical, intent(in) :: partial_rdf, do_derivatives
-      logical :: return_histogram, species_in_list, counted_1 = .false.
+      real(dp), intent(in) :: rjs(:)
+      real(dp), intent(in) :: kde_sigma
+      real(dp), intent(in) :: rho
+      real(dp), intent(in) :: xyz(:, :)
+      real(dp) :: r_min
+      real(dp) :: r_max
+      real(dp) :: r_cut
+      integer, intent(in) :: neighbors_list(:)
+      integer, intent(in) :: n_neigh(:)
+      integer, intent(in) :: neighbor_species(:)
+      integer, intent(in) :: n_sites0
+      integer, intent(in) :: n_samples
+      integer, intent(in) :: species_1
+      integer, intent(in) :: species_2
+      integer, intent(in) :: n_dim_idx
+      integer, intent(in) :: j_beg
+      integer, intent(in) :: j_end
+!     v_uc, n_a, n_b, f: the partial's normalisation, applied to the
+!     derivatives as * v_uc / n_a / n_b / f.
+      real(dp), intent(in), optional :: der_scale(1:4)
+      integer :: n_sites
+      integer :: n_pairs
+      integer :: count
+      integer :: count_species_1
+      integer :: i
+      integer :: j
+      integer :: k
+      integer :: ki
+      integer :: i2
+      integer :: j2
+      integer :: l
+      integer :: ii
+      integer :: jj
+      integer :: kk
+      integer :: i3
+      integer :: j3
+      integer :: i4
+      integer :: ind_bin_l
+      integer :: ind_bin_h
+      integer :: species_i
+      integer :: species_j
+      real(dp), intent(inout) :: pair_distribution(1:n_samples)
+      real(dp), intent(inout) :: x(1:n_samples)
+      real(dp), intent(inout), allocatable :: pair_distribution_der(:, :, :)
+      real(dp), allocatable :: bin_edges(:)
+      real(dp), allocatable :: dV(:)
+      real(dp), allocatable :: kde(:)
+      real(dp) :: r
+      real(dp) :: n_pc
+      real(dp) :: dr
+      real(dp) :: kde_norm
+!     Gaussian kernels are evaluated within KDE_CUT sigma of each pair; past
+!     that they are below 3e-18 of their peak.
+      real(dp), parameter :: KDE_CUT = 9.d0
+      integer :: l_lo
+      integer :: l_hi
+      real(dp) :: ri_vec(1:3)
+      real(dp) :: rj_vec(1:3)
+      real(dp), parameter :: pi = acos(-1.0)
+      logical, intent(in) :: partial_rdf
+      logical, intent(in) :: do_derivatives
+      logical :: return_histogram
+      logical :: species_in_list
+      logical :: counted_1 = .false.
       ! First allocate the pair correlation function array
 
       allocate (bin_edges(1:n_samples + 1))
@@ -838,6 +1881,9 @@ contains
 
       end do
 
+      dr = (r_max - r_min)/dfloat(n_samples)
+      kde_norm = sqrt(2.d0*pi)*kde_sigma
+
       count = 0
       count_species_1 = 0
       k = 0
@@ -869,10 +1915,6 @@ contains
 
             end if
 
-            ! if (partial_rdf)then
-            !    if (species_j /= species_2) cycle
-            ! end if
-
             r = rjs(k) ! atom pair distance
 
             if (r > r_cut) then
@@ -882,52 +1924,36 @@ contains
 
             ! edge cases where r is not in range
             if (r < r_min) then
-               !            print *, "pair_distribution_function: Given r is less than r_min! Continuing loop "
                cycle
             end if
 
             if (r > r_max + kde_sigma*6.d0) then
-               !            print *, "pair_distribution_function: Given r is more than r_max! Continuing loop "
                cycle
             end if
 
             if (kde_sigma > 0.d0) then
                ! do a kernel density estimate
                count = count + 1
-               kde = 0.d0
-               do l = 1, n_samples
-                  kde(l) = kde(l) + exp(-((x(l) - r)/kde_sigma)**2/2.d0)
+               l_lo = max(1, int((r - KDE_CUT*kde_sigma - r_min)/dr))
+               l_hi = min(n_samples, int((r + KDE_CUT*kde_sigma - r_min)/dr) + 2)
+               do l = l_lo, l_hi
+                  kde(l) = exp(-((x(l) - r)/kde_sigma)**2/2.d0)
+                  pair_distribution(l) = pair_distribution(l) + kde(l)
                end do
-               pair_distribution(1:n_samples) = pair_distribution(1:n_samples) + &
-                    & kde(1:n_samples)
 
+!              The derivative row of pair k is written once, so the
+!              normalisations are applied here rather than over the whole array.
                if (do_derivatives) then
-                  ! reuse kde to get the derivatives
-                  do l = 1, n_samples
-                     kde(l) = kde(l)*((x(l) - r)/kde_sigma**2)/r/dV(l)
+                  do l = l_lo, l_hi
+                     pair_distribution_der(l, n_dim_idx, k) = &
+                          & kde(l)*((x(l) - r)/kde_sigma**2)/r/dV(l)*dr/kde_norm
                   end do
-
-                  ! the first term is ( delta_jk - delta_ik )*( r_j^alpha - r_i^alpha )
-                  ! which can be double counted as per the vdw paper as
-                  ! 2 * ( - delta_ik )*( r_j^alpha - r_i^alpha )
-                  ! therefore we only have a contributon at i == k
-
-                  ! Calculating the derivatives this way takes up too much memory if the cutoff is very large.
-                  ! There must be some other way
-                  ! do i4 = 1,3
-                  !    pair_distribution_der(1:n_samples, i4, k) = - 2.d0 * xyz( i4, k ) * kde
-                  ! end do
-
-                  ! Calculating the derivatives this way simply takes up too much memory
-                  ! There must be some other way
-                  ! do i4 = 1,3
-                  !    pair_distribution_der(1:n_samples, i4, k) = - 2.d0 * xyz( i4, k ) * kde
-                  ! end do
-
-                  pair_distribution_der(1:n_samples, n_dim_idx, k) = &
-                       & pair_distribution_der(1:n_samples, n_dim_idx, &
-                       & k) + kde(1:n_samples)
-
+                  if (present(der_scale)) then
+                     do l = l_lo, l_hi
+                        pair_distribution_der(l, n_dim_idx, k) = pair_distribution_der(l, n_dim_idx, k) &
+                                                                & *der_scale(1)/der_scale(2)/der_scale(3)/der_scale(4)
+                     end do
+                  end if
                end if
             else
 
@@ -947,12 +1973,6 @@ contains
          pair_distribution(1:n_samples) =&
               & pair_distribution(1:n_samples)*((r_max - r_min)/dfloat(n_samples)) &
               & /(sqrt(2.d0*pi)*kde_sigma)
-
-         if (do_derivatives) then
-            pair_distribution_der(1:n_samples, n_dim_idx, 1:n_pairs) =&
-                 & pair_distribution_der(1:n_samples, n_dim_idx, 1:n_pairs)*((r_max - r_min)/dfloat(n_samples)) &
-                 & /(sqrt(2.d0*pi)*kde_sigma)
-         end if
 
       end if
 
@@ -975,11 +1995,13 @@ contains
 
    subroutine binary_search_real(xs, x, lin, hin, l, h)
       ! give delimiting indices (lout, hout) of array of x (which is a set of delimited bins) where xs (x search) is in range
-      real*8, allocatable, intent(in) :: x(:)
-      real*8, intent(in) :: xs
-      real*8 :: xi
-      integer, intent(in) :: lin, hin
-      integer, intent(out) :: l, h
+      real(dp), allocatable, intent(in) :: x(:)
+      real(dp), intent(in) :: xs
+      real(dp) :: xi
+      integer, intent(in) :: lin
+      integer, intent(in) :: hin
+      integer, intent(out) :: l
+      integer, intent(out) :: h
       integer :: m
       logical :: found = .false.
 
@@ -1012,7 +2034,6 @@ contains
             m = int(real(h + l)/2.d0)
          end if
 
-         !         print *, " h - l = ", h - l
          if (h - l == 1) then
             ! terminate the search
             found = .true.
@@ -1026,17 +2047,41 @@ contains
         & structure_factor, r_min, r_max, r_cut,&
         & partial, species_1, species_2, window)
       implicit none
-      real*8, intent(in) :: rjs(:)
-      real*8 :: r_min, r_max, r_cut
-      integer, intent(in) :: neighbors_list(:), n_neigh(:), neighbor_species(:)
-      integer, intent(in) :: n_sites0, n_samples, species_1, species_2
-      integer :: n_sites, n_pairs, count, count_species_1
-      integer :: i, j, k, i2, j2, l, ind_bin_l, ind_bin_h, species_i, species_j
-      real*8, intent(inout) :: structure_factor(1:n_samples), q_list(1:n_samples)
-      real*8 :: r, n_pc, w
-      real*8, parameter :: pi = acos(-1.0)
-      logical, intent(in) :: partial, window
-      logical ::  species_in_list, counted_1 = .false.
+      real(dp), intent(in) :: rjs(:)
+      real(dp) :: r_min
+      real(dp) :: r_max
+      real(dp) :: r_cut
+      integer, intent(in) :: neighbors_list(:)
+      integer, intent(in) :: n_neigh(:)
+      integer, intent(in) :: neighbor_species(:)
+      integer, intent(in) :: n_sites0
+      integer, intent(in) :: n_samples
+      integer, intent(in) :: species_1
+      integer, intent(in) :: species_2
+      integer :: n_sites
+      integer :: n_pairs
+      integer :: count
+      integer :: count_species_1
+      integer :: i
+      integer :: j
+      integer :: k
+      integer :: i2
+      integer :: j2
+      integer :: l
+      integer :: ind_bin_l
+      integer :: ind_bin_h
+      integer :: species_i
+      integer :: species_j
+      real(dp), intent(inout) :: structure_factor(1:n_samples)
+      real(dp), intent(inout) :: q_list(1:n_samples)
+      real(dp) :: r
+      real(dp) :: n_pc
+      real(dp) :: w
+      real(dp), parameter :: pi = acos(-1.0)
+      logical, intent(in) :: partial
+      logical, intent(in) :: window
+      logical :: species_in_list
+      logical :: counted_1 = .false.
       ! First allocate the pair correlation function array
 
       n_sites = size(n_neigh)
@@ -1083,12 +2128,10 @@ contains
 
             ! edge cases where r is not in range
             if (r < r_min) then
-               !            print *, "pair_distribution_function: Given r is less than r_min! Continuing loop "
                cycle
             end if
 
             if (r > r_max) then
-               !            print *, "pair_distribution_function: Given r is more than r_max! Continuing loop "
                cycle
             end if
 
@@ -1109,13 +2152,33 @@ contains
         & n_samples_pc, n_samples_sf, n_species, n_atoms_of_species,&
         & n_sites, rho, window)
       implicit none
-      real*8, intent(in), allocatable :: n_atoms_of_species(:)
-      real*8, intent(out) :: structure_factor(:)
-      real*8, intent(in) ::  pair_distribution(:), q_list(:), rs(:), r_cut
-      integer, intent(in) :: n_samples_pc, n_samples_sf, n_species, n_sites, q_beg, q_end
-      real*8 :: r, q, dr, ca, cb, cabh, w, rho
-      integer :: i, j, k, l, idx, n
-      real*8, parameter :: pi = acos(-1.0)
+      real(dp), intent(in), allocatable :: n_atoms_of_species(:)
+      real(dp), intent(out) :: structure_factor(:)
+      real(dp), intent(in) :: pair_distribution(:)
+      real(dp), intent(in) :: q_list(:)
+      real(dp), intent(in) :: rs(:)
+      real(dp), intent(in) :: r_cut
+      integer, intent(in) :: n_samples_pc
+      integer, intent(in) :: n_samples_sf
+      integer, intent(in) :: n_species
+      integer, intent(in) :: n_sites
+      integer, intent(in) :: q_beg
+      integer, intent(in) :: q_end
+      real(dp) :: r
+      real(dp) :: q
+      real(dp) :: dr
+      real(dp) :: ca
+      real(dp) :: cb
+      real(dp) :: cabh
+      real(dp) :: w
+      real(dp) :: rho
+      integer :: i
+      integer :: j
+      integer :: k
+      integer :: l
+      integer :: idx
+      integer :: n
+      real(dp), parameter :: pi = acos(-1.0)
       logical, intent(in) :: window
 
       ! S_ab(q) = delta_ab + 4 pi rho (ca cb)^0.5
@@ -1124,7 +2187,6 @@ contains
       ! rs has size n_samples_pc
 
       structure_factor = 0.d0
-      ! n = q_end - q_beg + 1 !size(q_list)
 
       dr = rs(2) - rs(1)
 
@@ -1153,14 +2215,21 @@ contains
    subroutine get_sinc_factor_matrix(q_beg, q_end, q_list, rs, r_cut,&
         & n_samples_pc, n_samples_sf, window, sinc_factor_matrix)
       implicit none
-      real*8, allocatable, intent(in) :: q_list(:), rs(:)
-      real*8, intent(in) :: r_cut
-      integer, intent(in) :: n_samples_pc, n_samples_sf, q_beg, q_end
-      real*8, allocatable, intent(out) :: sinc_factor_matrix(:, :)
+      real(dp), allocatable, intent(in) :: q_list(:)
+      real(dp), allocatable, intent(in) :: rs(:)
+      real(dp), intent(in) :: r_cut
+      integer, intent(in) :: n_samples_pc
+      integer, intent(in) :: n_samples_sf
+      integer, intent(in) :: q_beg
+      integer, intent(in) :: q_end
+      real(dp), allocatable, intent(out) :: sinc_factor_matrix(:, :)
       logical, intent(in) :: window
-      real*8 :: dr, q, w = 1.d0
-      integer :: i, j
-      real*8, parameter :: pi = acos(-1.0)
+      real(dp) :: dr
+      real(dp) :: q
+      real(dp) :: w = 1.d0
+      integer :: i
+      integer :: j
+      real(dp), parameter :: pi = acos(-1.0)
       ! This matrix can be used to get the derivatives. We can parallelize the generation of it on each process
       ! The only thing we have to worry about is memory if n_samples_pc/sf are too large
       allocate (sinc_factor_matrix(1:n_samples_sf, 1:n_samples_pc))
@@ -1185,46 +2254,31 @@ contains
    !      & n_samples_pc, n_samples_sf, n_species, n_dim_partial,  n_atoms_of_species,&
    !      & n_sites, rho,  window, j_beg, j_end, n_dim_partial,  structure_factor_partial_der)
    !   implicit none
-   !   real*8 , intent(in), allocatable :: n_atoms_of_species(:)
-   !   real*8, intent(in) :: pair_distribution_partial_der(:,:,:), q_list(:), rs(:), r_cut
+   !   real(dp) , intent(in), allocatable :: n_atoms_of_species(:)
+   !   real(dp), intent(in) :: pair_distribution_partial_der(:,:,:), q_list(:), rs(:), r_cut
    !   integer, intent(in) :: n_samples_pc, n_samples_sf, n_species, n_sites, q_beg, q_end, n_dim_partial
-   !   real*8, intent(out) :: structure_factor_partial_der(1:n_samples_sf, 1:n_dim_partial, 1:3,  j_beg:j_end)
-   !   real*8,  intent(in) :: rjs(:)
-   !   real*8 :: r_min, r_max, r_cut
+   !   real(dp), intent(out) :: structure_factor_partial_der(1:n_samples_sf, 1:n_dim_partial, 1:3,  j_beg:j_end)
+   !   real(dp),  intent(in) :: rjs(:)
+   !   real(dp) :: r_min, r_max, r_cut
    !   integer, intent(in) :: neighbors_list(:), n_neigh(:), neighbor_species(:)
    !   integer, intent(in) :: n_sites0, n_samples, species_1, species_2
-   !   real*8 :: r, q, dr, ca, cb, cabh, w
+   !   real(dp) :: r, q, dr, ca, cb, cabh, w
    !   integer :: i, j, k, l, i2, j2, i3, j3,  idx,  n, n_dim_idx
    !   integer, allocatable :: indexes_ndim(:,:)
-   !   real*8, parameter :: pi = acos(-1.0)
-   !   real*8, intent(in) ::  rho
+   !   real(dp), parameter :: pi = acos(-1.0)
+   !   real(dp), intent(in) ::  rho
    !   logical, intent(in) :: window
 
    !   ! Here we actually don't parallelize over q, we just go over all q
    !   ! values, and use the in-built parallelism of the splitting of the rdf gradients.
    !   structure_factor_partial_der = 0.d0
 
-   !   allocate( indexes_ndim( 1:n_species, 1:n_species ) )
-   !   indexes_ndim = 0
-
-   !   n_dim_idx = 1
-   !   outer: do i = 1, n_species
-   !      do j = 1, n_species
-
    !         if (i > j) cycle
 
    !         indexes_ndim(i,j) =  n_dim_idx
    !         indexes_ndim(j,i) =  n_dim_idx
 
-   !         n_dim_idx = n_dim_idx + 1
-
    !         if (n_dim_idx > n_dim_partial) exit outer
-
-   !      end do
-   !   end do outer
-
-   !   dr = rs(2) - rs(1)
-   !   w = 1.d0
 
    !   ! Now we integrate over r for every q for each k value in the
 
@@ -1266,45 +2320,46 @@ contains
    !            cycle
    !         end if
 
-   !         do n = 1, n_samples_sf
-   !            q = q_list(n) * 2.d0 * pi
-
    !            do l = 1, n_samples_pc
    !               ! do the integral
    !               if (window) w = sinc( pi * rs(l) / r_cut )
 
-   !               structure_factor_partial_der(n, n_dim_idx, 1:3, k) = &
-   !                    & structure_factor_partial_der(n, n_dim_idx, 1:3,  k) + &
-   !                    & dr * rs(l)**2 &
-   !                    & * ( - 2.d0 * xyz(1:3, l) *  pair_distribution_partial_der(l, n_dim_idx, k)  ) &
-   !                    & * sinc( q * rs(l) ) * w
-   !            end do
-
    !            structure_factor_partial(k,n_dim_idx) = 4.d0 * pi * cabh * rho * structure_factor_partial(k,n_dim_idx)
-
-   !            if (i == j)then
-   !               structure_factor_partial(k,n_dim_idx)  = structure_factor_partial(k,n_dim_idx)  + 1.d0
-   !            end if
-
-   !         end do
-   !      end if
-
-   !   end do
-   ! end subroutine get_partial_structure_factor_derivatives
 
    subroutine get_partial_structure_factor(q_beg, q_end, &
         & pair_distribution_partial, q_list, rs, r_cut,&
         & n_samples_pc, n_samples_sf, n_species, n_dim_partial, n_atoms_of_species,&
         & n_sites, rho, window, structure_factor_partial)
       implicit none
-      real*8, intent(in), allocatable :: n_atoms_of_species(:)
-      real*8, intent(in) :: pair_distribution_partial(:, :), q_list(:), rs(:), r_cut
-      integer, intent(in) :: n_samples_pc, n_samples_sf, n_species, n_sites, q_beg, q_end, n_dim_partial
-      real*8, intent(out) :: structure_factor_partial(1:n_samples_sf, 1:n_dim_partial)
-      real*8 :: r, q, dr, ca, cb, cabh, w
-      integer :: i, j, k, l, idx, n, n_dim_idx
-      real*8, parameter :: pi = acos(-1.0)
-      real*8, intent(in) ::  rho
+      real(dp), intent(in), allocatable :: n_atoms_of_species(:)
+      real(dp), intent(in) :: pair_distribution_partial(:, :)
+      real(dp), intent(in) :: q_list(:)
+      real(dp), intent(in) :: rs(:)
+      real(dp), intent(in) :: r_cut
+      integer, intent(in) :: n_samples_pc
+      integer, intent(in) :: n_samples_sf
+      integer, intent(in) :: n_species
+      integer, intent(in) :: n_sites
+      integer, intent(in) :: q_beg
+      integer, intent(in) :: q_end
+      integer, intent(in) :: n_dim_partial
+      real(dp), intent(out) :: structure_factor_partial(1:n_samples_sf, 1:n_dim_partial)
+      real(dp) :: r
+      real(dp) :: q
+      real(dp) :: dr
+      real(dp) :: ca
+      real(dp) :: cb
+      real(dp) :: cabh
+      real(dp) :: w
+      integer :: i
+      integer :: j
+      integer :: k
+      integer :: l
+      integer :: idx
+      integer :: n
+      integer :: n_dim_idx
+      real(dp), parameter :: pi = acos(-1.0)
+      real(dp), intent(in) :: rho
       logical, intent(in) :: window
 
       ! S_ab(q) = delta_ab + 4 pi rho (ca cb)^0.5
@@ -1316,8 +2371,6 @@ contains
       !      &%structure_factor_n_samples, 1 : n_species , 1 :&
       !      & n_species) )
       structure_factor_partial = 0.d0
-
-      ! n = q_end - q_beg + 1 !size(q_list)
 
       dr = rs(2) - rs(1)
 
@@ -1371,20 +2424,47 @@ contains
         & y, r_min, r_max, r_cut,&
         & partial, species_1, species_2, window)
       implicit none
-      real*8, intent(in) :: rjs(:)
-      real*8 :: r_min, r_max, r_cut
+      real(dp), intent(in) :: rjs(:)
+      real(dp) :: r_min
+      real(dp) :: r_max
+      real(dp) :: r_cut
       character*8, allocatable :: species_types(:)
-      integer, intent(in) :: neighbors_list(:), n_neigh(:), neighbor_species(:)
-      integer, intent(in) :: n_sites0, n_samples, species_1, species_2, n_species
-      integer :: n_sites, n_pairs, count, count_species_1
-      integer :: i, j, k, i2, j2, l, ind_bin_l, ind_bin_h, species_i, species_j
-      real*8, intent(out) :: y(1:n_samples)
-      real*8, intent(in) :: q_list(1:n_samples)
-      real*8 :: r, n_pc, w, wfaci, wfacj, mag
-      real*8, allocatable :: sf_parameters(:, :)
-      real*8, parameter :: pi = acos(-1.0)
-      logical, intent(in) :: partial, window
-      logical ::  species_in_list, counted_1 = .false.
+      integer, intent(in) :: neighbors_list(:)
+      integer, intent(in) :: n_neigh(:)
+      integer, intent(in) :: neighbor_species(:)
+      integer, intent(in) :: n_sites0
+      integer, intent(in) :: n_samples
+      integer, intent(in) :: species_1
+      integer, intent(in) :: species_2
+      integer, intent(in) :: n_species
+      integer :: n_sites
+      integer :: n_pairs
+      integer :: count
+      integer :: count_species_1
+      integer :: i
+      integer :: j
+      integer :: k
+      integer :: i2
+      integer :: j2
+      integer :: l
+      integer :: ind_bin_l
+      integer :: ind_bin_h
+      integer :: species_i
+      integer :: species_j
+      real(dp), intent(out) :: y(1:n_samples)
+      real(dp), intent(in) :: q_list(1:n_samples)
+      real(dp) :: r
+      real(dp) :: n_pc
+      real(dp) :: w
+      real(dp) :: wfaci
+      real(dp) :: wfacj
+      real(dp) :: mag
+      real(dp), allocatable :: sf_parameters(:, :)
+      real(dp), parameter :: pi = acos(-1.0)
+      logical, intent(in) :: partial
+      logical, intent(in) :: window
+      logical :: species_in_list
+      logical :: counted_1 = .false.
       ! First allocate the pair correlation function array
 
       n_sites = size(n_neigh)
@@ -1438,12 +2518,10 @@ contains
 
             ! edge cases where r is not in range
             if (r < r_min) then
-               !            print *, "pair_distribution_function: Given r is less than r_min! Continuing loop "
                cycle
             end if
 
             if (r > r_max) then
-               !            print *, "pair_distribution_function: Given r is more than r_max! Continuing loop "
                cycle
             end if
 
@@ -1469,19 +2547,44 @@ contains
         & species, wavelength, damping, alpha, method, use_iwasa, output, &
         & x, y, n_atoms_of_species, y_sub, neutron)
       implicit none
-      real*8, intent(in) :: damping, wavelength, alpha, structure_factor_partial(:, :)
+      real(dp), intent(in) :: damping
+      real(dp), intent(in) :: wavelength
+      real(dp), intent(in) :: alpha
+      real(dp), intent(in) :: structure_factor_partial(:, :)
       integer, intent(in) :: species(:)
       logical, intent(in) :: use_iwasa
-      integer, intent(in) :: n_species, q_beg, q_end
+      integer, intent(in) :: n_species
+      integer, intent(in) :: q_beg
+      integer, intent(in) :: q_end
       character*8, allocatable :: species_types(:)
-      character*32, intent(in) :: method, output
-      real*8 :: prefactor, p, c, c2, rij, diff(1:3), mag, sth, wfaci, wfacj, wfac_n, ntot, f, delta
-      integer :: i, j, l, n, n_dim_idx, n_dim_partial
-      real*8, intent(in), allocatable :: n_atoms_of_species(:)
-      real*8, allocatable :: sf_parameters(:, :)
-      real*8, intent(in) :: x(:)
-      real*8, intent(out) :: y(:), y_sub(:)
-      real*8, parameter :: pi = acos(-1.0)
+      character*32, intent(in) :: method
+      character*32, intent(in) :: output
+      real(dp) :: prefactor
+      real(dp) :: p
+      real(dp) :: c
+      real(dp) :: c2
+      real(dp) :: rij
+      real(dp) :: diff(1:3)
+      real(dp) :: mag
+      real(dp) :: sth
+      real(dp) :: wfaci
+      real(dp) :: wfacj
+      real(dp) :: wfac_n
+      real(dp) :: ntot
+      real(dp) :: f
+      real(dp) :: delta
+      integer :: i
+      integer :: j
+      integer :: l
+      integer :: n
+      integer :: n_dim_idx
+      integer :: n_dim_partial
+      real(dp), intent(in), allocatable :: n_atoms_of_species(:)
+      real(dp), allocatable :: sf_parameters(:, :)
+      real(dp), intent(in) :: x(:)
+      real(dp), intent(out) :: y(:)
+      real(dp), intent(out) :: y_sub(:)
+      real(dp), parameter :: pi = acos(-1.0)
       logical, intent(in) :: neutron
 
       n_dim_partial = n_species*(n_species + 1)/2
@@ -1518,8 +2621,6 @@ contains
                else
                   call get_neutron_scattering_length(species_types(j), wfacj)
                end if
-
-               !               call get_scattering_factor(species_types(j), x(l)/2.d0, wfacj)
 
                if (i > j) cycle
 
@@ -1561,7 +2662,6 @@ contains
                   call get_neutron_scattering_length(species_types(i), wfaci)
                end if
 
-               !             call get_scattering_factor(wfaci, sf_parameters(1:9,i), x(l)/2.d0)
                sth = sth + (n_atoms_of_species(i)/ntot)*wfaci !* wfaci
             end do
 
@@ -1592,17 +2692,368 @@ contains
 
    end subroutine get_xrd_from_partial_structure_factors
 
-   !#############################################################!
+   !###---   Debye scattering equation: XRD / ND from positions   ---###!
+
+!  The scattering power of each species on the whole q grid, in one table.
+!
+!  Both callers below need f_a(q) for every species and every sample, and
+!  get_scattering_factor is four exponentials a call -- evaluating it inside
+!  an N^2 pair loop, as the obvious transcription of the Debye equation does,
+!  costs O(N^2 n_samples) exponentials for a quantity that has only
+!  n_species * n_samples distinct values.
+!
+!  q_list holds x = 2 sin(theta)/lambda, so the form factors are sampled at
+!  sin(theta)/lambda = x/2, the same convention as get_xrd_explicit and
+!  get_xrd_from_partial_structure_factors. Neutron scattering lengths do not
+!  depend on q at all, so that column is constant.
+   subroutine get_form_factor_table(n_species, species_types, q_list, neutron, f_table)
+      implicit none
+      integer, intent(in) :: n_species
+      character*8, intent(in) :: species_types(:)
+      real(dp), intent(in) :: q_list(:)
+      logical, intent(in) :: neutron
+      real(dp), allocatable, intent(out) :: f_table(:, :)
+      real(dp), allocatable :: sf_parameters(:, :)
+      real(dp) :: wfac
+      integer :: i
+      integer :: l
+      integer :: n_samples
+
+      n_samples = size(q_list)
+      allocate (f_table(1:n_samples, 1:n_species))
+
+      if (neutron) then
+         do i = 1, n_species
+            call get_neutron_scattering_length(species_types(i), wfac)
+            f_table(1:n_samples, i) = wfac
+         end do
+      else
+         allocate (sf_parameters(1:9, 1:n_species))
+         sf_parameters = 0.d0
+         do i = 1, n_species
+            call get_scattering_factor_params(species_types(i), sf_parameters(1:9, i))
+            do l = 1, n_samples
+               call get_scattering_factor(f_table(l, i), sf_parameters(1:9, i), q_list(l)/2.d0)
+            end do
+         end do
+         deallocate (sf_parameters)
+      end if
+
+   end subroutine get_form_factor_table
+
+!  The powder Lorentz-polarization factor on the q grid this module uses.
+!
+!     LP(theta) = ( 1 + P cos^2(2 theta) ) / ( sin^2(theta) cos(theta) )
+!
+!  P is the degree of polarization of the incident beam: 1 for an unpolarized
+!  source, cos^2(2 theta_M) behind a monochromator set at 2 theta_M.
+!
+!  Since q_list is x = 2 sin(theta)/lambda, sin(theta) = lambda x / 2. Two
+!  regions of the grid have no usable scattering angle and are given LP = 0
+!  rather than an infinity or a NaN: sin(theta) below sin_theta_min, where the
+!  Lorentz factor diverges as the forward-scattering limit is approached, and
+!  sin(theta) >= 1, which is past the Ewald limit and cannot be measured at
+!  this wavelength at all.
+   subroutine get_lorentz_polarization(q_list, wavelength, polarization, sin_theta_min, lp)
+      implicit none
+      real(dp), intent(in) :: q_list(:)
+      real(dp), intent(in) :: wavelength
+      real(dp), intent(in) :: polarization
+      real(dp), intent(in) :: sin_theta_min
+      real(dp), intent(out) :: lp(:)
+      real(dp) :: sth
+      real(dp) :: cth
+      real(dp) :: c2th
+      integer :: l
+
+      do l = 1, size(q_list)
+         sth = 0.5d0*wavelength*q_list(l)
+         if (sth < sin_theta_min .or. sth >= 1.d0) then
+            lp(l) = 0.d0
+            cycle
+         end if
+         cth = sqrt(1.d0 - sth*sth)
+!        cos(2 theta) = 1 - 2 sin^2(theta)
+         c2th = 1.d0 - 2.d0*sth*sth
+         lp(l) = (1.d0 + polarization*c2th*c2th)/(sth*sth*cth)
+      end do
+
+   end subroutine get_lorentz_polarization
+
+!  The Debye scattering equation, summed over every pair of atoms in the cell:
+!
+!     I(q) = 1/N sum_i sum_j f_i(q) f_j(q) sinc(q r_ij) w(r_ij)
+!
+!  with sinc(x) = sin(x)/x. The i = j terms contribute f_i(q)^2 each; that is
+!  the same self term the pdf/sf route adds back by hand as y_sub.
+!
+!  This is the alternative to the pdf -> partial structure factor -> XRD chain
+!  in get_xrd_from_partial_structure_factors. It answers the same question
+!  without ever binning a distance: no pair distribution, no Fourier
+!  transform, no pair_distribution_n_samples to converge. What it costs is
+!  O(N^2 n_samples), against O(N r_cut^3) for the binned route, so it is the
+!  right tool for a few thousand atoms and the wrong one for a hundred
+!  thousand.
+!
+!  q_list holds x = 2 sin(theta)/lambda, so the wavevector is q = 2 pi x. This
+!  is the grid x_structure_factor is built on and the one get_xrd_explicit
+!  already assumes.
+!
+!  MPI: the double sum is split by giving each rank the outer atoms
+!  i_beg..i_end while the inner loop always covers all n_sites0 atoms, so
+!  summing xrd over ranks reproduces the full double sum. The caller must
+!  reduce it.
+!
+!  Derivatives: xrd_der(1:3, l, i) is d I(q_l) / d r_i. Both atoms of a pair
+!  move when either one does, and the ordered double sum visits (i,j) and
+!  (j,i) separately, which together are where the factor of two below comes
+!  from. Each rank's slice is complete for the atoms it owns, because that
+!  rank saw every j for them -- so forces derived from it need no reduction
+!  beyond the one the driver already does over atoms.
+!
+!  Periodicity: the sum runs over the atoms as given, with no minimum image
+!  convention and no periodic images. That is exact for a cluster or a
+!  nanoparticle and an approximation for a periodic cell, where the window
+!  below is what keeps the truncation of the sum from ringing.
+   subroutine get_xrd_debye(n_sites0, positions, i_beg, i_end, n_species, species, &
+        & species_types, q_list, window, r_cut, do_derivatives, neutron, xrd, xrd_der)
+      implicit none
+      integer, intent(in) :: n_sites0
+      integer, intent(in) :: i_beg
+      integer, intent(in) :: i_end
+      integer, intent(in) :: n_species
+      real(dp), intent(in) :: positions(:, :)
+      integer, intent(in) :: species(:)
+      character*8, intent(in) :: species_types(:)
+      real(dp), intent(in) :: q_list(:)
+      real(dp), intent(in) :: r_cut
+      logical, intent(in) :: window
+      logical, intent(in) :: do_derivatives
+      logical, intent(in) :: neutron
+      real(dp), allocatable, intent(out) :: xrd(:)
+      real(dp), allocatable, intent(out) :: xrd_der(:, :, :)
+!     Atoms per chunk: each chunk sums its own partial pattern and the chunks
+!     are added in order, so the result does not depend on the thread count.
+      integer, parameter :: DEBYE_CHUNK = 64
+      real(dp), allocatable :: f_table(:, :)
+      real(dp), allocatable :: q_wave(:)
+      real(dp), allocatable :: xrd_part(:, :)
+      real(dp) :: posi(1:3)
+!     Note the d0. The rest of this module writes acos(-1.0), which evaluates
+!     in default (single) precision and then widens, so its pi is wrong in the
+!     8th digit -- enough to show up against an independent reference.
+      real(dp), parameter :: pi = acos(-1.0d0)
+      integer, allocatable :: cell_start(:)
+      integer, allocatable :: cell_atoms(:)
+      integer, allocatable :: atom_cell(:, :)
+      integer :: n_cell(1:3)
+      integer :: n_samples
+      integer :: n_chunks
+      integer :: ic
+      integer :: i
+      integer :: j
+      integer :: m
+      integer :: c1
+      integer :: c2
+      integer :: c3
+      integer :: cell
+      integer :: species_i
+
+      n_samples = size(q_list)
+
+      call get_form_factor_table(n_species, species_types, q_list, neutron, f_table)
+
+      allocate (q_wave(1:n_samples))
+      q_wave = 2.d0*pi*q_list(1:n_samples)
+
+      allocate (xrd(1:n_samples))
+      xrd = 0.d0
+
+!     Only the owned atoms' rows: a whole-system array here was most of a
+!     rank's memory, and zeroing and scaling it most of its time.
+      if (do_derivatives) then
+         allocate (xrd_der(1:3, 1:n_samples, i_beg:i_end))
+         xrd_der = 0.d0
+      end if
+
+!     With the window, pairs beyond r_cut are dropped, so only the cells next
+!     to an atom's own are searched; without it every pair counts.
+      if (window) call debye_cells()
+
+      n_chunks = (i_end - i_beg + DEBYE_CHUNK)/DEBYE_CHUNK
+      allocate (xrd_part(1:n_samples, 1:max(n_chunks, 1)))
+      xrd_part = 0.d0
+
+      !$omp parallel do default(shared) schedule(dynamic, 1) &
+      !$omp private(ic, i, j, m, c1, c2, c3, cell, species_i, posi)
+      do ic = 1, n_chunks
+         do i = i_beg + (ic - 1)*DEBYE_CHUNK, min(i_end, i_beg + ic*DEBYE_CHUNK - 1)
+            species_i = species(i)
+            posi(1:3) = positions(1:3, i)
+            if (window) then
+               do c3 = max(1, atom_cell(3, i) - 1), min(n_cell(3), atom_cell(3, i) + 1)
+                  do c2 = max(1, atom_cell(2, i) - 1), min(n_cell(2), atom_cell(2, i) + 1)
+                     do c1 = max(1, atom_cell(1, i) - 1), min(n_cell(1), atom_cell(1, i) + 1)
+                        cell = c1 + n_cell(1)*((c2 - 1) + n_cell(2)*(c3 - 1))
+                        do m = cell_start(cell), cell_start(cell + 1) - 1
+                           call add_pair(i, cell_atoms(m), species_i, posi, xrd_part(1:n_samples, ic))
+                        end do
+                     end do
+                  end do
+               end do
+            else
+               do j = 1, n_sites0
+                  call add_pair(i, j, species_i, posi, xrd_part(1:n_samples, ic))
+               end do
+            end if
+         end do
+      end do
+      !$omp end parallel do
+
+      do ic = 1, n_chunks
+         xrd(1:n_samples) = xrd(1:n_samples) + xrd_part(1:n_samples, ic)
+      end do
+
+      xrd = xrd/dfloat(n_sites0)
+      if (do_derivatives) xrd_der = 2.d0*xrd_der/dfloat(n_sites0)
+
+      deallocate (f_table)
+      deallocate (q_wave)
+      deallocate (xrd_part)
+
+   contains
+
+!     Pair (i, j) into the pattern and into row i of the derivative.
+      subroutine add_pair(i, j, species_i, posi, part)
+         integer, intent(in) :: i
+         integer, intent(in) :: j
+         integer, intent(in) :: species_i
+         real(dp), intent(in) :: posi(1:3)
+         real(dp), intent(inout) :: part(:)
+         real(dp) :: diff(1:3)
+         real(dp) :: rij
+         real(dp) :: qrij
+         real(dp) :: s
+         real(dp) :: ff
+         real(dp) :: w
+         real(dp) :: dwdr
+         real(dp) :: dsdr
+         real(dp) :: arg_w
+         real(dp) :: der_factor
+         integer :: l
+         integer :: species_j
+
+         if (j == i) then
+!           The self term. sinc(0) = 1, and an atom's distance to itself
+!           does not move, so there is no gradient here.
+            part(1:n_samples) = part(1:n_samples) + f_table(1:n_samples, species_i)**2
+            return
+         end if
+
+         species_j = species(j)
+         diff(1:3) = posi(1:3) - positions(1:3, j)
+         rij = sqrt(dot_product(diff, diff))
+
+!        Two atoms on top of one another have no direction to push along.
+!        Take the sinc(0) = 1 limit and skip the gradient rather than
+!        divide by r_ij = 0.
+         if (rij < 1.d-10) then
+            part(1:n_samples) = part(1:n_samples) + &
+                 & f_table(1:n_samples, species_i)*f_table(1:n_samples, species_j)
+            return
+         end if
+
+!        The Lorch window sinc(pi r / r_cut), which damps the termination
+!        ripple a hard cutoff would put into I(q). Pairs beyond r_cut are
+!        dropped: past its first zero the window is an oscillation, not a
+!        taper, so carrying them would add the ringing back.
+         w = 1.d0
+         dwdr = 0.d0
+         if (window) then
+            if (rij > r_cut) return
+            arg_w = pi*rij/r_cut
+            w = sin(arg_w)/arg_w
+            dwdr = (cos(arg_w) - w)/rij
+         end if
+
+         do l = 1, n_samples
+            qrij = q_wave(l)*rij
+            ff = f_table(l, species_i)*f_table(l, species_j)
+
+            if (qrij == 0.d0) then
+               s = 1.d0
+               dsdr = 0.d0
+            else
+               s = sin(qrij)/qrij
+               dsdr = (cos(qrij) - s)/rij
+            end if
+
+            part(l) = part(l) + ff*s*w
+
+            if (do_derivatives) then
+!              d/dr_i [ s(q r_ij) w(r_ij) ] = (diff / r_ij) (w ds/dr + s dw/dr)
+               der_factor = ff*(w*dsdr + s*dwdr)/rij
+               xrd_der(1:3, l, i) = xrd_der(1:3, l, i) + diff(1:3)*der_factor
+            end if
+         end do
+      end subroutine add_pair
+
+!     Atoms binned into cells of side at least r_cut over their bounding box,
+!     not periodic: the sum uses raw distances, never the minimum image. At
+!     most about 8 cells per atom.
+      subroutine debye_cells()
+         real(dp) :: lo(1:3)
+         real(dp) :: hi(1:3)
+         real(dp) :: side(1:3)
+         integer, allocatable :: fill(:)
+         integer :: d
+         integer :: n_cells
+         integer :: k
+
+         lo = minval(positions(1:3, 1:n_sites0), dim=2)
+         hi = maxval(positions(1:3, 1:n_sites0), dim=2)
+         do d = 1, 3
+            n_cell(d) = max(1, min(int((hi(d) - lo(d))/r_cut), nint(2.d0*dfloat(n_sites0)**(1.d0/3.d0))))
+            side(d) = max((hi(d) - lo(d))/dfloat(n_cell(d)), r_cut)
+         end do
+         n_cells = n_cell(1)*n_cell(2)*n_cell(3)
+
+         allocate (atom_cell(1:3, 1:n_sites0))
+         allocate (cell_start(1:n_cells + 1))
+         allocate (cell_atoms(1:n_sites0))
+         allocate (fill(1:n_cells))
+         cell_start = 0
+         do k = 1, n_sites0
+            do d = 1, 3
+               atom_cell(d, k) = min(n_cell(d), int((positions(d, k) - lo(d))/side(d)) + 1)
+            end do
+            cell = atom_cell(1, k) + n_cell(1)*((atom_cell(2, k) - 1) + n_cell(2)*(atom_cell(3, k) - 1))
+            cell_start(cell + 1) = cell_start(cell + 1) + 1
+         end do
+         cell_start(1) = 1
+         do k = 1, n_cells
+            cell_start(k + 1) = cell_start(k + 1) + cell_start(k)
+         end do
+         fill = cell_start(1:n_cells)
+         do k = 1, n_sites0
+            cell = atom_cell(1, k) + n_cell(1)*((atom_cell(2, k) - 1) + n_cell(2)*(atom_cell(3, k) - 1))
+            cell_atoms(fill(cell)) = k
+            fill(cell) = fill(cell) + 1
+         end do
+         deallocate (fill)
+      end subroutine debye_cells
+
+   end subroutine get_xrd_debye
+
    !###---   Experimental Interpolation and Similarities   ---###!
-   !#############################################################!
 
    subroutine get_all_similarities(n_exp, exp_data, energy_scales, s_tot)
       implicit none
       integer, intent(in) :: n_exp
       type(exp_data_container), allocatable, intent(in) :: exp_data(:)
-      real*8, allocatable :: energy_scales(:)
+      real(dp), allocatable :: energy_scales(:)
       integer :: i
-      real*8, intent(out) :: s_tot
+      real(dp), intent(out) :: s_tot
 
       s_tot = 0.d0
       do i = 1, n_exp
@@ -1630,13 +3081,13 @@ contains
       end do
    end subroutine check_species_in_list
 
-   !**************************************************************************
    subroutine calculate_exp_interpolation(x, y, n_samples, data)
       implicit none
-      real*8, allocatable, intent(in) ::  data(:, :)
+      real(dp), allocatable, intent(in) :: data(:, :)
       integer, intent(in) :: n_samples
-      real*8, allocatable, intent(inout) :: x(:), y(:)
-      real*8 :: dx
+      real(dp), allocatable, intent(inout) :: x(:)
+      real(dp), allocatable, intent(inout) :: y(:)
+      real(dp) :: dx
 
       if (.not. allocated(x)) then
          allocate (x(1:n_samples))
@@ -1654,9 +3105,10 @@ contains
 
    subroutine get_data_similarity(y, y_pred, sim_exp_pred, exp_similarity_type)
       implicit none
-      real*8, allocatable, intent(in) ::  y(:), y_pred(:)
+      real(dp), allocatable, intent(in) :: y(:)
+      real(dp), allocatable, intent(in) :: y_pred(:)
       character*32, intent(in) :: exp_similarity_type
-      real*8, intent(out) :: sim_exp_pred
+      real(dp), intent(out) :: sim_exp_pred
 
       if (exp_similarity_type == "squared_diff") then
          sim_exp_pred = -0.5*dot_product(y - y_pred, y - y_pred)
@@ -1665,20 +3117,22 @@ contains
       end if
    end subroutine get_data_similarity
 
-   !########################################!
    !###---   XPS spectrum utilities   ---###!
-   !########################################!
 
    subroutine get_compare_xps_spectra(data, core_electron_be, &
         & sigma, n_samples, mag, sim_exp_pred, &
         & x_i_exp, y_i_exp, y_i_pred, y_i_pred_all, &
         & get_exp, exp_similarity_type)
       implicit none
-      real*8, allocatable, intent(in) :: data(:, :)
-      real*8, intent(in) :: sigma, core_electron_be(:)
-      real*8, allocatable, intent(inout) :: x_i_exp(:), y_i_exp(:), &
-           & y_i_pred(:), y_i_pred_all(:, :)
-      real*8, intent(out) :: sim_exp_pred, mag
+      real(dp), allocatable, intent(in) :: data(:, :)
+      real(dp), intent(in) :: sigma
+      real(dp), intent(in) :: core_electron_be(:)
+      real(dp), allocatable, intent(inout) :: x_i_exp(:)
+      real(dp), allocatable, intent(inout) :: y_i_exp(:)
+      real(dp), allocatable, intent(inout) :: y_i_pred(:)
+      real(dp), allocatable, intent(inout) :: y_i_pred_all(:, :)
+      real(dp), intent(out) :: sim_exp_pred
+      real(dp), intent(out) :: mag
       integer, intent(in) :: n_samples
       logical, intent(in) :: get_exp
       character*32, intent(in) :: exp_similarity_type
@@ -1701,9 +3155,10 @@ contains
 
    subroutine broaden_spectrum_standalone(x, x0, y, sigma)
       implicit none
-      real*8, allocatable, intent(in) :: x(:)
-      real*8, intent(inout) :: y(:)
-      real*8, intent(in) :: x0, sigma
+      real(dp), allocatable, intent(in) :: x(:)
+      real(dp), intent(inout) :: y(:)
+      real(dp), intent(in) :: x0
+      real(dp), intent(in) :: sigma
       integer :: i
       do i = 1, size(x)
          y(i) = y(i) + exp(-(x(i) - x0)**2/(2.d0*sigma**2))
@@ -1713,11 +3168,14 @@ contains
 
    subroutine broaden_spectrum(x, x0, y, y_all, idx, sigma)
       implicit none
-      real*8, allocatable, intent(in) :: x(:)
-      real*8, intent(inout) :: y(:), y_all(:, :)
-      real*8, intent(in) :: x0, sigma
-      real*8 :: norm_fac
-      integer :: i, idx
+      real(dp), allocatable, intent(in) :: x(:)
+      real(dp), intent(inout) :: y(:)
+      real(dp), intent(inout) :: y_all(:, :)
+      real(dp), intent(in) :: x0
+      real(dp), intent(in) :: sigma
+      real(dp) :: norm_fac
+      integer :: i
+      integer :: idx
       norm_fac = 1.d0/(sqrt(2.d0*3.14159265359)*sigma)
       do i = 1, size(x)
          y_all(idx, i) = exp(-(x(i) - x0)**2/(2.d0*sigma**2))
@@ -1731,14 +3189,18 @@ contains
       ! xi are the predicted core electron binding energies and x is
       ! the one
       implicit none
-      real*8, intent(in) ::  core_electron_be(:)
+      real(dp), intent(in) :: core_electron_be(:)
       integer, intent(in) :: n_samples
-      real*8, allocatable, intent(out) :: x(:), y(:)
-      real*8, intent(in) :: sigma
+      real(dp), allocatable, intent(out) :: x(:)
+      real(dp), allocatable, intent(out) :: y(:)
+      real(dp), intent(in) :: sigma
       integer :: i
-      real*8, intent(in) ::  x_min, x_max
-      real*8 :: x_range, t, dx
-      real*8 :: mag
+      real(dp), intent(in) :: x_min
+      real(dp), intent(in) :: x_max
+      real(dp) :: x_range
+      real(dp) :: t
+      real(dp) :: dx
+      real(dp) :: mag
 
       if (allocated(x)) deallocate (x)
       if (allocated(y)) deallocate (y)
@@ -1759,20 +3221,39 @@ contains
 
    end subroutine get_xps_spectra_standalone
 
+!  With normalise false, y and y_all come back unnormalised and mag is not set:
+!  a rank broadens only its own sites, and the caller sums y over ranks before
+!  normalise_xps_spectrum.
    subroutine get_xps_spectra(xi, yi, sigma, n_samples, mag, x, y, y_all,&
-        & core_electron_be, broaden)
+        & core_electron_be, broaden, normalise)
       ! This just gets the broadened spectra
       ! xi are the predicted core electron binding energies and x is
       ! the one
       implicit none
-      real*8, intent(in) :: xi(:), yi(:), core_electron_be(:)
+      real(dp), intent(in) :: xi(:)
+      real(dp), intent(in) :: yi(:)
+      real(dp), intent(in) :: core_electron_be(:)
       integer, intent(in) :: n_samples
-      real*8, allocatable, intent(out) :: x(:), y(:), y_all(:, :)
-      real*8, intent(in) :: sigma
+      real(dp), allocatable, intent(out) :: x(:)
+      real(dp), allocatable, intent(out) :: y(:)
+      real(dp), allocatable, intent(out) :: y_all(:, :)
+      real(dp), intent(in) :: sigma
       integer :: i
-      real*8 ::  x_min, x_max, x_range, t, dx
-      real*8, intent(out) :: mag
+      real(dp) :: x_min
+      real(dp) :: x_max
+      real(dp) :: x_range
+      real(dp) :: t
+      real(dp) :: dx
+      real(dp), intent(out) :: mag
       logical, intent(in) :: broaden
+      logical, optional, intent(in) :: normalise
+!     Sites per chunk: each chunk broadens into its own partial spectrum and
+!     the chunks are added in order, so the result does not depend on the
+!     thread count.
+      integer, parameter :: XPS_CHUNK = 256
+      real(dp), allocatable :: y_part(:, :)
+      integer :: ic
+      integer :: n_chunks
 
       if (allocated(x)) deallocate (x)
       if (allocated(y)) deallocate (y)
@@ -1784,7 +3265,8 @@ contains
 
       x = 0.d0
       y = 0.d0
-      y_all = 0.d0
+!     Broadening writes every element.
+      if (.not. broaden) y_all = 0.d0
 
       x_min = xi(1)
       x_max = xi(size(xi))
@@ -1802,28 +3284,69 @@ contains
       if (broaden) then
          y = 0.d0
 
-         do i = 1, size(core_electron_be)
-            call broaden_spectrum(x, core_electron_be(i), y, y_all, i, sigma)
+         n_chunks = (size(core_electron_be) + XPS_CHUNK - 1)/XPS_CHUNK
+         allocate (y_part(1:n_samples, 1:n_chunks))
+         y_part = 0.d0
+         !$omp parallel do default(shared) schedule(static) private(ic, i)
+         do ic = 1, n_chunks
+            do i = (ic - 1)*XPS_CHUNK + 1, min(size(core_electron_be), ic*XPS_CHUNK)
+               call broaden_spectrum(x, core_electron_be(i), y_part(1:n_samples, ic), y_all, i, sigma)
+            end do
          end do
+         !$omp end parallel do
+         do ic = 1, n_chunks
+            y(1:n_samples) = y(1:n_samples) + y_part(1:n_samples, ic)
+         end do
+         deallocate (y_part)
 
       end if
 
-      mag = sqrt(dot_product(y, y))  !sum(y * dx) !
-      y = y/mag
-      y_all = y_all/mag
+      mag = 0.d0
+      if (present(normalise)) then
+         if (.not. normalise) return
+      end if
+      call normalise_xps_spectrum(x, core_electron_be, y, y_all, mag)
 
    end subroutine get_xps_spectra
 
+!  be is every site's binding energy, for the error message only.
+   subroutine normalise_xps_spectrum(x, be, y, y_all, mag)
+      implicit none
+      real(dp), intent(in) :: x(:)
+      real(dp), intent(in) :: be(:)
+      real(dp), intent(inout) :: y(:)
+      real(dp), intent(inout) :: y_all(:, :)
+      real(dp), intent(out) :: mag
+
+      mag = sqrt(dot_product(y, y))
+!     A zero spectrum has no direction to normalise to: every predicted line
+!     is outside the experimental energy range, and dividing by it made every
+!     energy and force NaN.
+      if (mag <= 0.d0) then
+         write (*, '(A,ES12.4,A,ES12.4,A,ES12.4,A,ES12.4)') &
+            'ERROR: no predicted core_electron_be within the XPS energy range ', x(1), ' to ', x(size(x)), &
+            '; predicted ', minval(be), ' to ', maxval(be)
+         call turbogap_abort()
+      end if
+      y = y/mag
+      y_all = y_all/mag
+
+   end subroutine normalise_xps_spectrum
+
    subroutine broaden_spectrum_derivative(x, x0, x0_der, y, sigma, y_exp, y_tot, mag, dx)
       implicit none
-      real*8, intent(in) :: x(:)
-      real*8, intent(inout) :: y(:, :)
-      real*8, intent(in) ::  y_exp(:)
-      real*8, intent(in) :: x0, x0_der(:), sigma, mag, dx
-      real*8 :: f
-      real*8, intent(out) :: y_tot(1:3)
+      real(dp), intent(in) :: x(:)
+      real(dp), intent(inout) :: y(:, :)
+      real(dp), intent(in) :: y_exp(:)
+      real(dp), intent(in) :: x0
+      real(dp), intent(in) :: x0_der(:)
+      real(dp), intent(in) :: sigma
+      real(dp), intent(in) :: mag
+      real(dp), intent(in) :: dx
+      real(dp) :: f
+      real(dp), intent(out) :: y_tot(1:3)
       integer :: i
-      real*8 :: norm_fac
+      real(dp) :: norm_fac
       norm_fac = 1.d0/(sqrt(2.d0*3.14159265359)*sigma)
 
       y = 0.d0
@@ -1841,10 +3364,13 @@ contains
 
    subroutine get_xps_weights(weights, decay, positions)
       implicit none
-      real*8, allocatable, intent(in) :: positions(:, :), decay
-      real*8, allocatable, intent(out) :: weights(:)
-      real*8 :: z_max, z
-      integer :: n, i
+      real(dp), allocatable, intent(in) :: positions(:, :)
+      real(dp), allocatable, intent(in) :: decay
+      real(dp), allocatable, intent(out) :: weights(:)
+      real(dp) :: z_max
+      real(dp) :: z
+      integer :: n
+      integer :: i
 
       n = size(positions, 2)
       allocate (weights(1:n))
@@ -1860,21 +3386,44 @@ contains
 
    end subroutine get_xps_weights
 
-   !**************************************************************************
    subroutine get_xrd_single_process(positions, n_species, species, wavelength, damping, alpha, &
         & method, use_iwasa, x_min, x_max, n_samples, x_i_exp, y_i_pred)
       implicit none
-      real*8, allocatable, intent(in) :: positions(:, :)
-      real*8, intent(in) :: damping, wavelength, alpha, x_min, x_max
+      real(dp), allocatable, intent(in) :: positions(:, :)
+      real(dp), intent(in) :: damping
+      real(dp), intent(in) :: wavelength
+      real(dp), intent(in) :: alpha
+      real(dp), intent(in) :: x_min
+      real(dp), intent(in) :: x_max
       integer, intent(in) :: species(:)
-      real*8, allocatable :: x(:), y(:), s(:), wfac(:), wfac_species(:)
-      real*8, allocatable, intent(inout) :: x_i_exp(:), y_i_pred(:)
+      real(dp), allocatable :: x(:)
+      real(dp), allocatable :: y(:)
+      real(dp), allocatable :: s(:)
+      real(dp), allocatable :: wfac(:)
+      real(dp), allocatable :: wfac_species(:)
+      real(dp), allocatable, intent(inout) :: x_i_exp(:)
+      real(dp), allocatable, intent(inout) :: y_i_pred(:)
       logical, intent(in) :: use_iwasa
-      integer, intent(in) :: n_samples, n_species
+      integer, intent(in) :: n_samples
+      integer, intent(in) :: n_species
       character*32, intent(in) :: method
-      real*8 :: prefactor, p, c, c2, rij, diff(1:3), intensity, mag, sth, wfac_n
-      integer :: i, j, l, n, n_sites
-      real*8 ::  dx, pi = 3.14159265359
+      real(dp) :: prefactor
+      real(dp) :: p
+      real(dp) :: c
+      real(dp) :: c2
+      real(dp) :: rij
+      real(dp) :: diff(1:3)
+      real(dp) :: intensity
+      real(dp) :: mag
+      real(dp) :: sth
+      real(dp) :: wfac_n
+      integer :: i
+      integer :: j
+      integer :: l
+      integer :: n
+      integer :: n_sites
+      real(dp) :: dx
+      real(dp) :: pi = 3.14159265359
 
       ! Was going to use the rijs for this, but we want the /full/
       ! spectra, so we need the scattering contribution from all atoms
@@ -1911,7 +3460,6 @@ contains
          prefactor = exp(-damping*s(l)**(2.d0)/2.d0)
 
          do i = 1, n_species
-            !            call get_scattering_factor(species_types(i), s(l)/2.d0, wfac_species(i))
          end do
 
          do i = 1, n_sites
@@ -1938,12 +3486,10 @@ contains
          do i = 1, n_sites
             wfac_n = wfac_n + wfac(i)*wfac(j)
             do j = i + 1, n_sites
-               !      if (i /= j)then
                diff(1:3) = positions(1:3, i) - positions(1:3, j)
                rij = sqrt(dot_product(diff, diff))
                ! Now should
                intensity = intensity + wfac(i)*wfac(j)*(sinc(2.d0*s(l)*rij))
-               !     end if
             end do
          end do
 
@@ -1967,27 +3513,27 @@ contains
 
    function sinc(x) !sinc function as used in DSP
       implicit none
-      real*8 :: sinc
-      real*8 :: x
-      real*8, parameter :: pi = acos(-1.0)
+      real(dp) :: sinc
+      real(dp) :: x
+      real(dp), parameter :: pi = acos(-1.0)
       sinc = 1.0
       if (x /= 0.0) sinc = sin(x)/x
    end function sinc
 
    function cosc(x)
       implicit none
-      real*8 :: cosc
-      real*8 :: x
-      real*8, parameter :: pi = acos(-1.0)
+      real(dp) :: cosc
+      real(dp) :: x
+      real(dp), parameter :: pi = acos(-1.0)
       cosc = 1.0
       if (x /= 0.0) cosc = cos(x)/x
    end function cosc
 
    function sincp(x) !sinc function as used in DSP
       implicit none
-      real*8 :: sincp
-      real*8 :: x
-      real*8, parameter :: pi = acos(-1.0)
+      real(dp) :: sincp
+      real(dp) :: x
+      real(dp), parameter :: pi = acos(-1.0)
       x = x*pi
       sincp = 1.0
       if (x /= 0.0) sincp = sin(x)/x
@@ -1995,24 +3541,24 @@ contains
 
    function coscp(x)
       implicit none
-      real*8 :: coscp
-      real*8 :: x
-      real*8, parameter :: pi = acos(-1.0)
+      real(dp) :: coscp
+      real(dp) :: x
+      real(dp), parameter :: pi = acos(-1.0)
       x = x*pi
       coscp = 1.0
       if (x /= 0.0) coscp = cos(x)/x
    end function coscp
 
-   !************************************
 !!!   XPS related Functions Below !!!
-   !************************************
 
    subroutine get_moments_of_distribution(x, y, dx, moments, n_moments, mean_reference)
       implicit none
-      real*8, allocatable, intent(in) ::  x(:), y(:)
-      real*8, allocatable, intent(out) :: moments(:)
-      real*8, allocatable :: xp(:)
-      real*8, intent(in) :: dx, mean_reference
+      real(dp), allocatable, intent(in) :: x(:)
+      real(dp), allocatable, intent(in) :: y(:)
+      real(dp), allocatable, intent(out) :: moments(:)
+      real(dp), allocatable :: xp(:)
+      real(dp), intent(in) :: dx
+      real(dp), intent(in) :: mean_reference
       integer, intent(in) :: n_moments
       integer :: i
       ! Moments are defined at mu^p = \int dx x^p f(x)
@@ -2041,46 +3587,117 @@ contains
       end do
    end subroutine get_moments_of_distribution
 
-   subroutine get_exp_energies(energy_scale, y_exp, y_pred, n_samples, n_sites, energies)
+   subroutine get_exp_energies(energy_scale, y_exp, y_pred, n_samples, n_sites, energies, w)
       implicit none
-      real*8, intent(in) :: energy_scale
-      real*8, intent(in) :: y_exp(:), y_pred(:)
-      integer, intent(in) :: n_samples, n_sites
-      real*8, intent(inout) :: energies(:)
-      real*8 :: f, e_tot, diff(1:n_samples)
+      real(dp), intent(in) :: energy_scale
+      real(dp), intent(in) :: y_exp(:)
+      real(dp), intent(in) :: y_pred(:)
+      integer, intent(in) :: n_samples
+      integer, intent(in) :: n_sites
+      real(dp), intent(inout) :: energies(:)
+!     Per-sample weights, entering SQUARED:
+!
+!        E = gamma/2 * sum_i w_i^2 (y_pred_i - y_exp_i)^2
+!
+!     so the file holds w and the code squares it. Optional, and absent means
+!     the unweighted expression exactly rather than a multiply by an array of
+!     ones, so no existing caller moves in its last digit.
+      real(dp), intent(in), optional :: w(:)
+      real(dp) :: e_tot
+      real(dp) :: diff(1:n_samples)
 
       ! We use the sum of squared differences for the energy, ideally we'd have a component resolved thing but alas.
 
       diff = (y_pred(1:n_samples) - y_exp(1:n_samples))
-      e_tot = 0.5d0*energy_scale*dot_product(diff, diff)
+      if (present(w)) then
+         e_tot = 0.5d0*energy_scale*sum(w(1:n_samples)*w(1:n_samples)*diff*diff)
+      else
+         e_tot = 0.5d0*energy_scale*dot_product(diff, diff)
+      end if
       energies = e_tot/dfloat(n_sites)
 
+!     The same sum of squares WITHOUT the energy scale: how far the prediction
+!     is from the experiment, as opposed to how much that mismatch is currently
+!     being charged for. The two are not interchangeable during a run, because
+!     exp_energy_scales is ramped -- the energy can fall while the agreement
+!     gets worse, and only this number says which happened. Accumulated across
+!     observables here rather than derived afterwards as 2 E / scale, which is
+!     exact for one observable and meaningless for several.
+!
+!     Unweighted on purpose, even when the energy above is weighted: it is a
+!     measure of agreement with the data, not of the objective being minimised.
+!
+!     Zeroed once per step in turbogap.f90 alongside energies_exp, which is the
+!     only place that can know a new step has begun.
+      exp_dissimilarity = exp_dissimilarity + dot_product(diff, diff)
+      exp_dissim_ref = exp_dissim_ref + dot_product(y_exp(1:n_samples), y_exp(1:n_samples))
+
    end subroutine get_exp_energies
+
+!
+! The residual weights, on the grid the experiment ended up on.
+!
+! weights_data is the file as read, (x, w) pairs on whatever grid it was
+! written on. x is the grid the experiment was interpolated to, which depends
+! on exp_n_samples. Interpolating one onto the other is what lets a weights
+! file be written once and stay right when the sampling changes.
+!
+! Outside the file's range the nearest end value is held rather than
+! extrapolated: a weight is a statement about importance, and a linear
+! extrapolation of one goes negative, which would push the fit away from the
+! data instead of ignoring it.
+!
+! No file, or fewer than two points in it, means a flat weight of one.
 
    subroutine get_exp_pred_spectra_energies_forces(energy_scale, core_electron_be, core_electron_be_der,&
         & n_neigh, neighbors_list, &
         & sigma, n_samples, norm, &
         & x, y_exp, y, y_all, do_forces, xyz,&
-        &  energies_lp, forces0, virial, exp_similarity_type, rank)
+        &  energies_lp, forces0, virial, exp_similarity_type, rank, n_spectrum_sites)
       implicit none
-      integer, intent(in) :: n_neigh(:), neighbors_list(:)
-      real*8, intent(in) :: sigma, core_electron_be(:),&
-           & core_electron_be_der(:, :), xyz(:, :),&
-           & energy_scale, norm
-      real*8, allocatable, intent(inout) :: forces0(:, :)
-      real*8, allocatable, intent(in) :: x(:), y_exp(:), y(:)
-      real*8, intent(in) :: y_all(:, :)
-      real*8, intent(inout) :: energies_lp(:)
-      real*8, intent(inout) :: virial(1:3, 1:3)
-      real*8 ::  this_force(1:3)
-      real*8, allocatable ::  y_der(:, :), der_factor(:, :), der_vec(:, :, :), prefactor(:), dxa(:)
-      integer, intent(in) :: n_samples, rank
-      logical, intent(in) ::  do_forces
-      integer :: n_sites, n_pairs, n_sites0
-      integer :: i, j, i2, j2, k, l, k1, k2, mag_force_i
+      integer, intent(in) :: n_neigh(:)
+!     Atoms the spectrum is built from, on all ranks and domains.
+      integer, intent(in) :: n_spectrum_sites
+      integer, intent(in) :: neighbors_list(:)
+      real(dp), intent(in) :: sigma
+      real(dp), intent(in) :: core_electron_be(:)
+      real(dp), intent(in) :: core_electron_be_der(:, :)
+      real(dp), intent(in) :: xyz(:, :)
+      real(dp), intent(in) :: energy_scale
+      real(dp), intent(in) :: norm
+      real(dp), allocatable, intent(inout) :: forces0(:, :)
+      real(dp), allocatable, intent(in) :: x(:)
+      real(dp), allocatable, intent(in) :: y_exp(:)
+      real(dp), allocatable, intent(in) :: y(:)
+      real(dp), intent(in) :: y_all(:, :)
+      real(dp), intent(inout) :: energies_lp(:)
+      real(dp), intent(inout) :: virial(1:3, 1:3)
+      real(dp) :: this_force(1:3)
+      real(dp), allocatable :: y_der(:, :)
+      real(dp), allocatable :: c_site(:)
+      real(dp), allocatable :: prefactor(:)
+      integer, intent(in) :: n_samples
+      integer, intent(in) :: rank
+      logical, intent(in) :: do_forces
+      integer :: n_sites
+      integer :: n_pairs
+      integer :: n_sites0
+      integer :: i
+      integer :: j
+      integer :: j2
+      integer :: k
+      integer :: l
+      integer :: k1
+      integer :: k2
       logical :: vector_norm = .true.
-      real*8 :: mag_force, max_mag_force, dx, &
-                sum_d1, sum_d2, sum_d3, yv
+      real(dp) :: dx
+      real(dp) :: e_site
+      real(dp) :: yp
+      real(dp) :: yv
+      real(dp) :: g
+      real(dp) :: s_g
+      real(dp) :: s_y
+      real(dp) :: s_p
       character*32, intent(in) :: exp_similarity_type
 
       n_sites = size(n_neigh)
@@ -2098,12 +3715,14 @@ contains
             energies_lp(i) = -energy_scale*(dot_product(y_all(i, :), y_exp))
          end do
       else if (exp_similarity_type == 'squared_diff') then
+!        One energy for the whole spectrum, shared out over the atoms it is
+!        built from. Each used to carry all of it, making the total that many
+!        times what the forces are the gradient of.
+         e_site = 0.5d0*energy_scale*dot_product(y - y_exp, y - y_exp)/dfloat(n_spectrum_sites)
          do i = 1, n_sites
-            !energies_lp(i) =  energy_scale * ( 1.d0 / dfloat( n_sites0 ) -  dot_product( y_all(i,:), y_exp ))
-            energies_lp(i) = 0.5d0*energy_scale*(dot_product(y - y_exp, y - y_exp))
+            energies_lp(i) = e_site
          end do
 
-         !energies_lp = + energy_scale / n_sites0 * ( dot_product( (y - y_exp), (y - y_exp) ) )
          ! Get the other terms for the squared_diff expression
 
          allocate (prefactor(1:n_samples))
@@ -2125,153 +3744,71 @@ contains
 
       !   Compute xps forces
       if (do_forces) then
-         max_mag_force = 0.0
-         mag_force_i = 0
          forces0 = 0.d0
          virial = 0.d0
 
-         allocate (y_der(1:3, 1:n_samples))
-         allocate (der_factor(1:n_samples, 1:n_sites))
-
-         ! This is the vector which has all the derivatives in for all the betas
-         allocate (der_vec(1:3, 1:n_pairs, 1:n_samples))
-
-         ! First get the derivative factors, to reduce multiplications
-
-         der_factor = 0.d0
-
-         do j = 1, n_sites
-            do i = 1, n_samples
-               yv = (x(i) - core_electron_be(j))
-               der_factor(i, j) = yv*exp(-yv**2/(2.d0*sigma**2))/sigma**2
-            end do
-         end do
-
-         !     First, we compute the forces acting on all the "SOAP-neighbors" of atom i
-         !     (including i itself) due to the gradients of i's Hirshfeld volume wrt the
-         !     positions of its neighbors
-
-         ! First, have the derivatives of the normalisation factor in place
-
-         der_vec = 0.d0
-
-         do l = 1, n_samples
-            k = 0
+!        For squared_diff, a pair of site i moves the spectrum only through
+!        be(i), so its force is c(i) times its own core_electron_be gradient,
+!        with c(i) the spectral factor of site i: sum over samples of the
+!        derivative of the normalised spectrum, weighted by y - y_exp. Formed
+!        once per site; it used to be spread over a pairs x samples array.
+         if (exp_similarity_type == 'squared_diff') then
+            allocate (c_site(1:n_sites))
+            yp = dot_product(y, prefactor)
+            !$omp parallel do default(shared) schedule(static) private(i, l, yv, g, s_g, s_y, s_p)
             do i = 1, n_sites
-               i2 = modulo(neighbors_list(k + 1) - 1, n_sites0) + 1
-               do j = 1, n_neigh(i)
-                  k = k + 1
-                  j2 = modulo(neighbors_list(k) - 1, n_sites0) + 1
-                  if (.not. all(core_electron_be_der(1:3, k) == 0.d0)) then
-                     if (exp_similarity_type == 'squared_diff') then
-                        ! (xi - cb(i)) * dxi_drka * exp( -(xi-cb(i))/2/sigma^2 )
-                        der_vec(1:3, k, l) = der_vec(1:3, k, l) + der_factor(l, i)*core_electron_be_der(1:3, k)
-                        !                         if (l==1) print *, "i2=", i2, " j2=", j2, " cb(1:3,k)=", core_electron_be_der(1:3, k)
-                     end if
-                  end if
+               s_g = 0.d0
+               s_y = 0.d0
+               s_p = 0.d0
+               do l = 1, n_samples
+                  yv = x(l) - core_electron_be(i)
+                  g = yv*exp(-yv**2/(2.d0*sigma**2))/sigma**2
+                  s_g = s_g + g
+                  s_y = s_y + y(l)*g
+                  s_p = s_p + prefactor(l)*g
                end do
+               if (vector_norm) then
+                  c_site(i) = (s_p - s_y*yp)/norm
+               else
+                  c_site(i) = (s_p - s_g*yp)/norm
+               end if
             end do
-         end do
+            !$omp end parallel do
+         else
+            allocate (y_der(1:3, 1:n_samples))
+         end if
 
          k = 0
          do i = 1, n_sites
-            ! k is the index which keeps a number of the atom pairs
-            ! i2 is the index of a particular atom
-            i2 = modulo(neighbors_list(k + 1) - 1, n_sites0) + 1
             do j = 1, n_neigh(i)
-               ! Loop through the neighbors of atom i
-               ! j2 is the index of a neighboring atom to i
                k = k + 1
                j2 = modulo(neighbors_list(k) - 1, n_sites0) + 1
-               !             SOAP neighbors
-               ! MAY NEED TO CHANGE THIS TO ACCOUNT FOR MACHINE PRECISIO
+               if (all(core_electron_be_der(1:3, k) == 0.d0)) cycle
 
-               if (.not. all(core_electron_be_der(1:3, k) == 0.d0)) then
-
+               if (exp_similarity_type == 'squared_diff') then
+                  this_force(1:3) = c_site(i)*core_electron_be_der(1:3, k)
+               else
                   y_der = 0.d0
-
-                  if (exp_similarity_type == 'squared_diff') then
-
-                     if (vector_norm) then
-                        sum_d1 = dot_product(y, der_vec(1, k, 1:n_samples))
-                        sum_d2 = dot_product(y, der_vec(2, k, 1:n_samples))
-                        sum_d3 = dot_product(y, der_vec(3, k, 1:n_samples))
-
-                        do l = 1, n_samples
-                           y_der(1, l) = (der_vec(1, k, l) - y(l)*sum_d1)/norm
-                           y_der(2, l) = (der_vec(2, k, l) - y(l)*sum_d2)/norm
-                           y_der(3, l) = (der_vec(3, k, l) - y(l)*sum_d3)/norm
-                        end do
-
-                        this_force(1) = dot_product(y_der(1, 1:n_samples), prefactor(1:n_samples))
-                        this_force(2) = dot_product(y_der(2, 1:n_samples), prefactor(1:n_samples))
-                        this_force(3) = dot_product(y_der(3, 1:n_samples), prefactor(1:n_samples))
-
-                     else
-                        ! do sum
-                        sum_d1 = sum(der_vec(1, k, 1:n_samples))
-                        sum_d2 = sum(der_vec(2, k, 1:n_samples))
-                        sum_d3 = sum(der_vec(3, k, 1:n_samples))
-
-                        do l = 1, n_samples
-                           y_der(1, l) = (der_vec(1, k, l) - y(l)*sum_d1)/norm
-                           y_der(2, l) = (der_vec(2, k, l) - y(l)*sum_d2)/norm
-                           y_der(3, l) = (der_vec(3, k, l) - y(l)*sum_d3)/norm
-                        end do
-
-                        this_force(1) = dot_product(y_der(1, 1:n_samples), prefactor(1:n_samples))
-                        this_force(2) = dot_product(y_der(2, 1:n_samples), prefactor(1:n_samples))
-                        this_force(3) = dot_product(y_der(3, 1:n_samples), prefactor(1:n_samples))
-
-                     end if
-
-                  else
-                     call broaden_spectrum_derivative(x(1:n_samples),&
-                          & core_electron_be(i),&
-                          & core_electron_be_der(1:3, k),&
-                          & y_der(1:3, 1:n_samples), sigma, y_exp(1:n_samples), this_force(1:3), norm, dx)
-
-                  end if
-
-                  this_force(1:3) = -energy_scale*this_force(1:3)
-
-                  forces0(1:3, j2) = forces0(1:3, j2) + this_force(1:3)
-
-                  mag_force = norm2(forces0(1:3, j2))
-                  if (mag_force > max_mag_force) then
-                     mag_force_i = j2
-                     max_mag_force = mag_force
-                  end if
-
-                  !             Sign is plus because this force is acting on j2. Factor of one is because this is
-                  !             derived from a local energy
-                  !              virial = virial + dot_product(this_force(1:3), xyz(1:3,k))
-                  do k1 = 1, 3
-                     do k2 = 1, 3
-                        virial(k1, k2) = virial(k1, k2) + 0.5d0*(this_force(k1)*xyz(k2, k) + this_force(k2)*xyz(k1, k))
-                     end do
-                  end do
+                  call broaden_spectrum_derivative(x(1:n_samples),&
+                       & core_electron_be(i),&
+                       & core_electron_be_der(1:3, k),&
+                       & y_der(1:3, 1:n_samples), sigma, y_exp(1:n_samples), this_force(1:3), norm, dx)
                end if
 
-               !           There is no net force acting on i2 from its periodic replicas...
-               ! if( j2 /= i2 )then
-               !    forces0(1:3,i2) = forces0(1:3,i2) + this_force(1:3)
-               ! end if
-               !           ... but the periodic replicas DO contribute to the virial
-               !           Sign is minus because this force is acting on i2. Factor of 1/2 is because this is
-               !           derived from a pair energy
-               !            virial = virial - 0.5d0 * dot_product(this_force(1:3), xyz(1:3,k))
-               ! do k1 = 1, 3
-               !    do k2 =1, 3
-               !       virial(k1, k2) = virial(k1, k2) - 0.25d0 * (this_force(k1)*xyz(k2,k) + this_force(k2)*xyz(k1,k))
-               !    end do
-               ! end do
+               this_force(1:3) = -energy_scale*this_force(1:3)
+               forces0(1:3, j2) = forces0(1:3, j2) + this_force(1:3)
+
+!              The force acts on j2 and is derived from a local energy.
+               do k1 = 1, 3
+                  do k2 = 1, 3
+                     virial(k1, k2) = virial(k1, k2) + 0.5d0*(this_force(k1)*xyz(k2, k) + this_force(k2)*xyz(k1, k))
+                  end do
+               end do
             end do
          end do
-         deallocate (y_der)
+         if (allocated(c_site)) deallocate (c_site)
+         if (allocated(y_der)) deallocate (y_der)
          if (allocated(prefactor)) deallocate (prefactor)
-         deallocate (der_vec, der_factor)
-         if (allocated(dxa)) deallocate (dxa)
 
       end if
 
@@ -2279,10 +3816,16 @@ contains
 
    subroutine lerp(x, y, xi, yi)
       implicit none
-      real*8, intent(inout) :: x(:), y(:)
-      real*8, intent(in) :: xi(:), yi(:)
-      real*8 :: x_min, x_max, x_range, t
-      integer :: i, idx
+      real(dp), intent(inout) :: x(:)
+      real(dp), intent(inout) :: y(:)
+      real(dp), intent(in) :: xi(:)
+      real(dp), intent(in) :: yi(:)
+      real(dp) :: x_min
+      real(dp) :: x_max
+      real(dp) :: x_range
+      real(dp) :: t
+      integer :: i
+      integer :: idx
 
       ! Here we will make x in the same range as xi
       x_min = xi(1)        !minval(xi)
@@ -2293,8 +3836,6 @@ contains
 
       do i = 1, size(x) - 1
          idx = int((((x(i) - x_min)/x_range)*dfloat(size(xi))) + 1)
-
-         !         print *, x(i), x(idx), x(idx+1)
 
          do while (x(i) < xi(idx))
             idx = idx - 1
@@ -2330,11 +3871,13 @@ contains
 
    subroutine linspace(x, x_min, x_max, n_samples, dx)
       implicit none
-      real*8, allocatable, intent(inout) :: x(:)
-      real*8, intent(in) :: x_min, x_max
-      real*8, intent(out) :: dx
+      real(dp), allocatable, intent(inout) :: x(:)
+      real(dp), intent(in) :: x_min
+      real(dp), intent(in) :: x_max
+      real(dp), intent(out) :: dx
       integer, intent(in) :: n_samples
-      real*8 :: t, x_range
+      real(dp) :: t
+      real(dp) :: x_range
       integer :: i
 
       if (allocated(x)) deallocate (x)
@@ -2354,11 +3897,16 @@ contains
 
    subroutine interpolate_data(x, y, xi, yi, n_samples, dx)
       implicit none
-      real*8, intent(in) :: xi(:), yi(:)
-      real*8, allocatable, intent(inout) :: x(:), y(:)
-      real*8, intent(out) :: dx
+      real(dp), intent(in) :: xi(:)
+      real(dp), intent(in) :: yi(:)
+      real(dp), allocatable, intent(inout) :: x(:)
+      real(dp), allocatable, intent(inout) :: y(:)
+      real(dp), intent(out) :: dx
       integer, intent(in) :: n_samples
-      real*8 :: t, x_min, x_max, x_range
+      real(dp) :: t
+      real(dp) :: x_min
+      real(dp) :: x_max
+      real(dp) :: x_range
       integer :: i
 
       if (allocated(x)) deallocate (x)
@@ -2382,17 +3930,15 @@ contains
 
    subroutine get_waasmaier(element, s, f)
       implicit none
-      real*8, intent(in) :: s ! scattering vector: s = q / 4pi [1/A]
-      real*8 :: w(1:11, 1:49)
+      real(dp), intent(in) :: s ! scattering vector: s = q / 4pi [1/A]
+      real(dp) :: w(1:11, 1:49)
       character*8 :: elements(1:49)
-      !   Input variables
       character*8, intent(in) :: element
-      !   Output variables
       logical :: is_in_database = .false.
-      !   Internal variables
-      real*8 ::  s_sq
-      real*8, intent(out) :: f
-      integer :: i, j
+      real(dp) :: s_sq
+      real(dp), intent(out) :: f
+      integer :: i
+      integer :: j
 
       ! D. Waasmaier and A. Kirfel, Acta Cryst. (1995). A51, 416-431
 
@@ -2555,15 +4101,12 @@ contains
 
    subroutine get_scattering_factor_params(element, wout)
       implicit none
-      !      real*8, intent(in) :: s ! scattering vector: s = q / 2pi [1/A]
-      real*8 :: w(1:9, 1:215)
+      !      real(dp), intent(in) :: s ! scattering vector: s = q / 2pi [1/A]
+      real(dp) :: w(1:9, 1:215)
       character*20 :: elements(1:215)
-      !   Input variables
       character*8, intent(in) :: element
-      !   Output variables
       logical :: is_in_database = .false.
-      !   Internal variables
-      real*8, intent(out) :: wout(1:9)
+      real(dp), intent(out) :: wout(1:9)
       integer :: i
 
       elements = ['    H', "   H'", '    D', '  H1-', '   He', '  &
@@ -2826,12 +4369,7 @@ contains
          if (trim(adjustl(elements(i))) == trim(adjustl(element))) then
             is_in_database = .true.
             wout(1:9) = w(1:9, i)
-            ! f = w(9, i)
-            ! s_sq = s * s
 
-            ! do j = 1, 4
-            !    f = f + w(j, i) * exp( - w( 4 + j, i ) * s_sq  )
-            ! end do
             exit outer
          end if
       end do outer
@@ -2844,9 +4382,10 @@ contains
 
    subroutine get_scattering_factor(f, w, s)
       implicit none
-      real*8, intent(in) :: w(1:9), s
-      real*8, intent(out) :: f
-      real*8 :: s_sq
+      real(dp), intent(in) :: w(1:9)
+      real(dp), intent(in) :: s
+      real(dp), intent(out) :: f
+      real(dp) :: s_sq
       integer :: j
 
       f = w(9)
@@ -2861,8 +4400,8 @@ contains
       implicit none
       character*8, intent(in) :: element
       character*8 :: elements(1:86)
-      real*8 :: w(1:3, 1:86)
-      real*8, intent(out) :: b
+      real(dp) :: w(1:3, 1:86)
+      real(dp), intent(out) :: b
       logical :: is_in_database = .false.
       integer :: i
 
@@ -2978,5 +4517,465 @@ contains
          write (*, '(A,1X,A,1X,A)') '!!! ND Warning !!! The element ', element, ' is not in the ND factor database! '
       end if
    end subroutine get_neutron_scattering_length
+
+#ifdef _GPU
+   subroutine get_all_scattering_factors(all_scattering_factors_d,&
+        & n_sites0, x, species_types, n_samples_sf, n_species,&
+        & x_structure_factor, species_1, species_2, do_xrd, output,&
+        & n_atoms_of_species, neutron, gpu_stream)
+      implicit none
+
+      ! Intent and type declarations
+      real(dp), intent(in) :: x(:)
+      integer, intent(in) :: n_sites0
+      integer, intent(in) :: n_samples_sf
+      integer, intent(in) :: n_species
+      character*8, allocatable, intent(in) :: species_types(:)
+      integer, intent(in) :: species_1
+      integer, intent(in) :: species_2
+      real(dp), intent(in) :: x_structure_factor(:)
+      real(dp), intent(in) :: n_atoms_of_species(:)
+      character*32, intent(in) :: output
+      logical, intent(in) :: do_xrd
+      logical, intent(in) :: neutron
+      real(dp), allocatable, target :: all_scattering_factors(:)
+      real(dp), allocatable :: sf_parameters(:, :)
+      real(dp), parameter :: pi = acos(-1.0)
+
+      type(c_ptr) :: all_scattering_factors_d
+      type(c_ptr) :: gpu_stream
+      integer(c_size_t) :: st_all_scattering_factors_d
+
+      integer :: i
+      integer :: j
+      real(dp) :: wfaci
+      real(dp) :: wfacj
+      real(dp) :: sth
+
+      ! Check if XRD data is being used
+      if (do_xrd) then
+         ! Allocate necessary arrays
+         allocate (sf_parameters(1:9, 1:n_species))
+         allocate (all_scattering_factors(1:n_samples_sf))
+         sf_parameters = 0.d0
+
+         if (.not. neutron) then
+            ! XRD specific scattering factor computation
+            do i = 1, size(species_types)
+               call get_scattering_factor_params(species_types(i), sf_parameters(1:9, i))
+            end do
+
+            do i = 1, n_samples_sf
+               call get_scattering_factor(wfaci, sf_parameters(1:9, species_1), x_structure_factor(i)/2.d0)
+               call get_scattering_factor(wfacj, sf_parameters(1:9, species_2), x_structure_factor(i)/2.d0)
+               all_scattering_factors(i) = wfaci*wfacj
+
+               ! Process different output cases
+               if (trim(output) == "q*i(q)" .or. trim(output) == "q*F(q)") then
+                  sth = 0.d0
+                  do j = 1, n_species
+                     call get_scattering_factor(wfaci, sf_parameters(1:9, j), x_structure_factor(i)/2.d0)
+                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci
+                  end do
+                  all_scattering_factors(i) = 2.d0*pi*x(i)*all_scattering_factors(i)/sth**2
+               elseif (trim(output) == "F(q)" .or. trim(output) == "i(q)") then
+                  sth = 0.d0
+                  do j = 1, n_species
+                     call get_scattering_factor(wfaci, sf_parameters(1:9, j), x_structure_factor(i)/2.d0)
+                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci
+                  end do
+                  all_scattering_factors(i) = all_scattering_factors(i)/sth**2
+               end if
+            end do
+
+         else
+            ! Neutron-specific scattering factor computation
+            do i = 1, n_samples_sf
+               call get_neutron_scattering_length(species_types(species_1), wfaci)
+               call get_neutron_scattering_length(species_types(species_2), wfacj)
+               all_scattering_factors(i) = wfaci*wfacj
+
+               ! Process different output cases
+               if (trim(output) == "q*i(q)" .or. trim(output) == "q*F(q)") then
+                  sth = 0.d0
+                  do j = 1, n_species
+                     call get_neutron_scattering_length(species_types(j), wfaci)
+                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci
+                  end do
+                  all_scattering_factors(i) = 2.d0*pi*x(i)*all_scattering_factors(i)/sth**2
+               elseif (trim(output) == "F(q)" .or. trim(output) == "i(q)") then
+                  sth = 0.d0
+                  do j = 1, n_species
+                     call get_neutron_scattering_length(species_types(j), wfaci)
+                     sth = sth + (n_atoms_of_species(j)/dfloat(n_sites0))*wfaci
+                  end do
+                  all_scattering_factors(i) = all_scattering_factors(i)/sth**2
+               end if
+            end do
+         end if
+      end if
+
+      st_all_scattering_factors_d = int(n_samples_sf, c_size_t)*c_double
+      call gpu_malloc_async(all_scattering_factors_d, st_all_scattering_factors_d, gpu_stream)
+      call cpy_htod(c_loc(all_scattering_factors), all_scattering_factors_d, st_all_scattering_factors_d, gpu_stream)
+
+   end subroutine get_all_scattering_factors
+#endif
+
+#ifdef _GPU
+  subroutine get_structure_factor_forces_matrix_original(do_xrd, energy_scale, forces0, virial, n_samples, n_samples_sf, c_factor, &
+                                        nk, k_index_d, j2_index_d, xyz_k_d, pair_distribution_partial_der_d, sinc_factor_matrix_d, &
+                                                          all_scattering_factors_d, prefactor_d, gpu_stream, cublas_handle)
+      implicit none
+      ! Passed in
+      logical, intent(in) :: do_xrd
+      real(dp), allocatable, intent(inout), target :: forces0(:, :)
+      real(dp), intent(inout), target :: virial(1:3, 1:3)
+      integer, intent(in) :: n_samples
+      integer, intent(in) :: n_samples_sf
+      integer, intent(in) :: nk
+      real(dp), intent(in) :: c_factor
+      real(dp), intent(in) :: energy_scale
+      type(c_ptr), intent(in) :: k_index_d
+      type(c_ptr), intent(in) :: j2_index_d
+      type(c_ptr), intent(in) :: xyz_k_d
+      type(c_ptr), intent(in) :: pair_distribution_partial_der_d
+      type(c_ptr), intent(in) :: sinc_factor_matrix_d
+      type(c_ptr), intent(in) :: all_scattering_factors_d
+      type(c_ptr), intent(in) :: prefactor_d
+      type(c_ptr), intent(in) :: gpu_stream
+      type(c_ptr), intent(in) :: cublas_handle
+
+      ! Internal
+      real(dp) :: time(3)
+      type(c_ptr) :: w_d
+      type(c_ptr) :: f_d
+      type(c_ptr) :: fi_d
+      type(c_ptr) :: forces0_d
+      type(c_ptr) :: virial_d
+      integer(c_size_t) :: st_w_d
+      integer(c_size_t) :: st_fi_d
+      integer(c_size_t) :: st_forces0_d
+      integer(c_size_t) :: st_virial_d
+
+      ! First loop to get the number of valid k indexes
+      call cpu_time(time(1))
+
+!     Each pair's force as one sum of the pdf derivative against
+!     w = S^T (residual x scattering factor), as in
+!     get_structure_factor_forces_matrix.
+      st_w_d = int(n_samples, c_size_t)*c_double
+      call gpu_malloc_async(w_d, st_w_d, gpu_stream)
+      f_d = c_null_ptr
+      if (do_xrd) f_d = all_scattering_factors_d
+      call gpu_xrd_weights(n_samples_sf, n_samples, sinc_factor_matrix_d, prefactor_d, f_d, w_d, gpu_stream)
+
+      st_fi_d = int(nk, c_size_t)*3*c_double
+      call gpu_malloc_async(fi_d, st_fi_d, gpu_stream)
+      call gpu_xrd_pair_forces(nk, n_samples, w_d, pair_distribution_partial_der_d, c_factor, xyz_k_d, fi_d, gpu_stream)
+      call gpu_free_async(w_d, gpu_stream)
+
+      st_forces0_d = int(size(forces0, 2), c_size_t)*size(forces0, 1)*c_double
+      call gpu_malloc_async(forces0_d, st_forces0_d, gpu_stream)
+      call cpy_htod(c_loc(forces0), forces0_d, st_forces0_d, gpu_stream)
+
+      st_virial_d = int(9, c_size_t)*c_double
+      call gpu_malloc_async(virial_d, st_virial_d, gpu_stream)
+      call cpy_htod(c_loc(virial), virial_d, st_virial_d, gpu_stream)
+
+      call gpu_exp_force_virial_collection(nk, size(forces0, 2), forces0_d, energy_scale, fi_d, &
+                                           j2_index_d, virial_d, xyz_k_d, gpu_stream)
+
+      call cpy_dtoh_event(forces0_d, c_loc(forces0), st_forces0_d, gpu_stream)
+      call cpy_dtoh_event(virial_d, c_loc(virial), st_virial_d, gpu_stream)
+
+      call gpu_free_async(forces0_d, gpu_stream)
+      call gpu_free_async(fi_d, gpu_stream)
+      call gpu_free_async(virial_d, gpu_stream)
+
+   end subroutine get_structure_factor_forces_matrix_original
+
+!  The cell half of the pdf-route virial.
+!
+!  A partial structure factor is built as
+!
+!     S_ab(q) - delta_ab = c_factor * sum_r M(q,r) ( g_ab(r) - 1 )
+!
+!  where c_factor carries the number density N/V and g_ab carries a
+!  compensating factor of V from its own normalisation. The two cancel in the
+!  g_ab term, which therefore depends on the cell only through the interatomic
+!  distances the pair loop above already differentiates. They do not cancel in
+!  the -1 term: that piece of the pattern goes as 1/V, so a homogeneous strain
+!  moves the energy through the volume as well, and the virial owes the cell
+!
+!     -V dE/dV = -energy_scale * sum_q ( y_q - y_exp_q ) * c_factor * asf(q)
+!                                     * sum_r M(q,r)
+!
+!  on each diagonal. asf is the same per-q weight that turns dS_ab/dr into
+!  dy/dr, so it carries the xrd_output convention and the Lorentz-polarization
+!  factor with it; absent, as on the plain structure factor, it is one.
+!
+!  The caller holds one (a,b) channel, and the channels sum, which is why this
+!  is written as an accumulation rather than as a single closed form.
+#endif
+   subroutine setup_pdf_arrays(r_min, r_max, r_cut, n_samples, x, dV)
+      implicit none
+      real(dp), intent(in) :: r_min
+      real(dp), intent(in) :: r_max
+      real(dp), intent(in) :: r_cut
+      integer, intent(in) :: n_samples
+      real(dp), allocatable, intent(inout) :: x(:)
+      real(dp), allocatable, intent(inout) :: dV(:)
+      real(dp), allocatable :: bin_edges(:)
+      real(dp), parameter :: pi = acos(-1.0)
+      integer :: i
+
+      allocate (bin_edges(1:n_samples + 1))
+
+      x = 0.d0
+      bin_edges = 0.d0
+
+      do i = 1, n_samples + 1
+         bin_edges(i) = r_min + (real((i - 1))/real(n_samples))*(r_max - r_min)
+      end do
+
+      do i = 1, n_samples
+         x(i) = (bin_edges(i) + bin_edges(i + 1))/2.d0
+
+         dV(i) = 4.d0*pi*(bin_edges(i)**2*(bin_edges(i + 1) - bin_edges(i)))
+      end do
+
+      deallocate (bin_edges)
+   end subroutine setup_pdf_arrays
+
+   subroutine setup_rjs(rjs_temp, ks_temp, n_sites0, &
+        & neighbors_list, n_neigh, neighbor_species, rjs, r_min,&
+        & r_max, n_samples, r_cut, species_1, species_2, kde_sigma)
+      implicit none
+      real(dp), intent(in) :: rjs(:)
+      real(dp), intent(in) :: kde_sigma
+      real(dp) :: r_min
+      real(dp) :: r_max
+      real(dp) :: r_cut
+      integer, intent(in) :: neighbors_list(:)
+      integer, intent(in) :: n_neigh(:)
+      integer, intent(in) :: neighbor_species(:)
+      integer, intent(in) :: n_sites0
+      integer, intent(in) :: n_samples
+      integer, intent(in) :: species_1
+      integer, intent(in) :: species_2
+      integer :: n_sites
+      integer :: n_pairs
+      integer :: species_i
+      integer :: species_j
+      integer :: i
+      integer :: j
+      integer :: k
+      integer :: ki
+      integer :: i2
+      integer :: j2
+      integer :: l
+      integer :: ii
+      integer :: jj
+      integer :: kk
+      integer :: i3
+      integer :: j3
+      integer :: i4
+      integer :: ind_bin_l
+      integer :: n_k
+      real(dp), intent(out), allocatable :: rjs_temp(:)
+      integer, intent(out), allocatable :: ks_temp(:)
+      real(dp) :: r
+
+      n_sites = size(n_neigh)
+      n_pairs = size(neighbors_list)
+      k = 0
+      n_k = 0
+      do i = 1, n_sites
+         i2 = modulo(neighbors_list(k + 1) - 1, n_sites0) + 1
+         species_i = neighbor_species(k + 1)
+         k = k + 1
+         do j = 2, n_neigh(i)
+            k = k + 1
+            j2 = modulo(neighbors_list(k) - 1, n_sites0) + 1
+
+            species_j = neighbor_species(k)
+
+            if (((species_i /= species_1) .or. (species_j /= species_2))) then
+               if (.not. (species_i == species_2 .and. species_j == species_1)) cycle
+            end if
+
+            r = rjs(k) ! atom pair distance
+
+            if (r > r_cut) cycle
+            if (r < r_min) cycle
+            if (r > r_max + kde_sigma*6.d0) cycle
+
+            n_k = n_k + 1
+         end do
+      end do
+
+      allocate (rjs_temp(1:n_k))
+      allocate (ks_temp(1:n_k))
+
+      k = 0
+      n_k = 0
+      do i = 1, n_sites
+         i2 = modulo(neighbors_list(k + 1) - 1, n_sites0) + 1
+         species_i = neighbor_species(k + 1)
+         k = k + 1
+         do j = 2, n_neigh(i)
+            k = k + 1
+            j2 = modulo(neighbors_list(k) - 1, n_sites0) + 1
+
+            species_j = neighbor_species(k)
+
+            if (((species_i /= species_1) .or. (species_j /= species_2))) then
+               if (.not. (species_i == species_2 .and. species_j == species_1)) cycle
+            end if
+
+            r = rjs(k) ! atom pair distance
+
+            if (r > r_cut) cycle
+            if (r < r_min) cycle
+            if (r > r_max + kde_sigma*6.d0) cycle
+
+            n_k = n_k + 1
+            rjs_temp(n_k) = r
+            ks_temp(n_k) = k
+         end do
+      end do
+   end subroutine setup_rjs
+
+   subroutine get_exp_dissimilarity(y, y_pred, w, d, dnorm)
+
+      implicit none
+
+      real(dp), allocatable, intent(in) :: y(:)
+      real(dp), allocatable, intent(in) :: y_pred(:)
+      real(dp), allocatable, intent(in) :: w(:)
+      real(dp), intent(out) :: d
+      real(dp), intent(out) :: dnorm
+      logical :: weighted
+      integer :: n
+
+      d = 0.d0
+      dnorm = 0.d0
+      if (.not. allocated(y) .or. .not. allocated(y_pred)) return
+      n = min(size(y), size(y_pred))
+      if (n < 1) return
+
+      weighted = .false.
+      if (allocated(w)) then
+         if (size(w) >= n) weighted = .true.
+      end if
+
+      if (weighted) then
+         d = dsqrt(sum((w(1:n)*(y_pred(1:n) - y(1:n)))**2))
+         dnorm = dsqrt(sum((w(1:n)*y(1:n))**2))
+      else
+         d = dsqrt(dot_product(y_pred(1:n) - y(1:n), y_pred(1:n) - y(1:n)))
+         dnorm = dsqrt(dot_product(y(1:n), y(1:n)))
+      end if
+
+   end subroutine get_exp_dissimilarity
+
+   subroutine build_exp_weights(x, w, weights_data, n_weights, &
+                                data, data_weights, n_data_weights, n_data, file_data_weights)
+
+      implicit none
+
+      real(dp), allocatable, intent(in) :: x(:)
+      real(dp), allocatable, intent(inout) :: w(:)
+      real(dp), allocatable, intent(in) :: weights_data(:, :)
+      integer, intent(in) :: n_weights
+!     The exp_data_weights route: a bare column, taking its abscissa from the
+!     experimental data. Resolved here rather than at parse time so that the
+!     order of exp_data_files and exp_data_weights in the deck does not matter.
+      real(dp), allocatable, intent(in) :: data(:, :)
+      real(dp), allocatable, intent(in) :: data_weights(:)
+      integer, intent(in) :: n_data_weights
+      integer, intent(in) :: n_data
+      character(len=*), intent(in) :: file_data_weights
+      real(dp), allocatable :: pairs(:, :)
+      integer :: n_pairs
+      integer :: i
+      integer :: j
+      integer :: n
+      real(dp) :: t
+
+      if (.not. allocated(x)) return
+      n = size(x)
+!     Released first, and reallocated below only once there is something to put
+!     in it. No weights configured therefore reaches get_exp_energies as an
+!     ABSENT argument rather than as an array of ones, and the unweighted
+!     expression is then evaluated exactly -- an existing deck cannot move in
+!     its last digit because this routine started being called.
+      if (allocated(w)) deallocate (w)
+
+      if (n_data_weights > 0) then
+!        A weight per data point. It has to be exactly that: silently padding or
+!        truncating would weight the wrong part of the pattern, which is a
+!        mistake nothing downstream could reveal.
+         if (n_data_weights /= n_data) then
+!           To error_unit, not unit 6. turbogap_abort flushes unit 6 before it
+!           calls MPI_abort, and that is not enough when stdout is redirected to
+!           a file: the buffer is block-buffered, the process is killed, and the
+!           log ends mid-sentence with the diagnostic in it lost. stderr is
+!           unbuffered, so the reason for the abort survives being redirected --
+!           which is the only time anyone needs it.
+            write (error_unit, '(A,I0,A,I0,A)') &
+               "ERROR: exp_data_weights file "//trim(file_data_weights)//" has ", &
+               n_data_weights, " values but the experimental data has ", n_data, " points <-- ERROR"
+            write (error_unit, '(A)') &
+               "       exp_data_weights is one weight per data point. For weights on their own"
+            write (error_unit, '(A)') &
+               "       grid, use exp_weights_files, which takes (x, w) pairs."
+            flush (error_unit)
+            call turbogap_abort()
+         end if
+         if (.not. allocated(data)) return
+         allocate (pairs(1:2, 1:n_data))
+         pairs(1, 1:n_data) = data(1, 1:n_data)
+         pairs(2, 1:n_data) = data_weights(1:n_data)
+         n_pairs = n_data
+      else if (n_weights >= 2 .and. allocated(weights_data)) then
+         allocate (pairs(1:2, 1:n_weights))
+         pairs = weights_data(1:2, 1:n_weights)
+         n_pairs = n_weights
+      else
+         return
+      end if
+
+      allocate (w(1:n))
+      if (n_pairs < 2) then
+         w = data_weights(1)
+         deallocate (pairs)
+         return
+      end if
+
+!     Interpolated onto the grid the experiment ended up on, which is what lets
+!     either form be written once and stay right when exp_n_samples changes.
+!     Outside the range the nearest end value is held rather than extrapolated:
+!     a weight is a statement about importance, and a linear extrapolation of
+!     one goes negative, which would push the fit away from the data.
+      do i = 1, n
+         if (x(i) <= pairs(1, 1)) then
+            w(i) = pairs(2, 1)
+         else if (x(i) >= pairs(1, n_pairs)) then
+            w(i) = pairs(2, n_pairs)
+         else
+            j = 1
+            do while (j < n_pairs - 1)
+               if (pairs(1, j + 1) >= x(i)) exit
+               j = j + 1
+            end do
+            t = (x(i) - pairs(1, j))/(pairs(1, j + 1) - pairs(1, j))
+            w(i) = (1.d0 - t)*pairs(2, j) + t*pairs(2, j + 1)
+         end if
+      end do
+      deallocate (pairs)
+
+   end subroutine build_exp_weights
 
 end module exp_utils

@@ -1,0 +1,78 @@
+# Synthetic two-species tensor models (random sparse sets and alphas) for an end-to-end check.
+import numpy as np, os, sys
+rng = np.random.default_rng(7)
+T, NMAX, LMAX = 2, 3, 3
+DIM = (T*NMAX)*(T*NMAX+1)//2*(LMAX+1)
+RC_SOAP, RC_READ, RC_BOND = 3.5, 3.0, 4.5
+C, CX, CB, LB = 3, 2, 2, 2
+NB = CB*CB*T*(LB+1)
+M = 9
+L = 6.0
+# structure
+n = 12
+pos = []
+while len(pos) < n:
+    p = rng.random(3)*L
+    if all(np.linalg.norm((p-q+L/2) % L - L/2) > 1.0 for q in pos): pos.append(p)
+spec = ['C' if i % 3 else 'O' for i in range(n)]
+with open('atoms.xyz', 'w') as f:
+    f.write(f'{n}\nLattice="{L} 0 0 0 {L} 0 0 0 {L}" Properties=species:S:1:pos:R:3 pbc="T T T"\n')
+    for s, p in zip(spec, pos): f.write(f'{s} {p[0]:.10f} {p[1]:.10f} {p[2]:.10f}\n')
+os.makedirs('gap', exist_ok=True)
+def unit_cols(a): return a/np.linalg.norm(a, axis=0)
+def dump(name, a):   # one value per line, column after column
+    np.savetxt('gap/'+name, a.T.reshape(-1), fmt='%.17e')
+def soap_block(cs, extra):
+    return f"""gap_beg soap_turbo
+n_species = 2
+species = C O
+central_species = {cs}
+rcut = {RC_SOAP} {RC_SOAP}
+buffer = 0.5 0.5
+atom_sigma_r = 0.5 0.5
+atom_sigma_t = 0.5 0.5
+atom_sigma_r_scaling = 0. 0.
+atom_sigma_t_scaling = 0. 0.
+amplitude_scaling = 1. 1.
+n_max = {NMAX} {NMAX}
+l_max = {LMAX}
+nf = 4. 4.
+central_weight = 1. 1.
+scaling_mode = polynomial
+basis = "poly3"
+radial_enhancement = 0
+zeta = 2
+delta = 0.7
+{extra}gap_end
+
+"""
+Qs = [unit_cols(rng.random((DIM, M))) for _ in range(T)]
+for cs in range(T): dump(f'Qs_{cs+1}.dat', Qs[cs])
+# energy model, only used to make turbogap write its SOAP vectors
+with open('gap/energy.gap', 'w') as f:
+    for cs in range(T):
+        np.savetxt(f'gap/alphas_e_{cs+1}.dat', rng.random(M)-0.5, fmt='%.17e')
+        f.write(soap_block(cs+1, f"desc_sparse = 'gap/Qs_{cs+1}.dat'\nalphas_sparse = 'gap/alphas_e_{cs+1}.dat'\n"))
+for target, D, K in (('dipole', 3, C*T), ('polarisability', 6, 2*C*T + (CX*T)*(CX*T+1)//2)):
+    tag = target[:3]
+    KB = D//3
+    with open(f'gap/{tag}.gap', 'w') as f:
+        f.write(f"gap_beg tensor_readout\ntarget = {target}\nrcut = {RC_READ}\nn_channels = {C}\n"
+                f"cross_channels = {0 if D == 3 else CX}\nbond_channels = {CB}\ngap_end\n\n")
+        for cs in range(T):
+            np.savetxt(f'gap/alphas_{tag}_{cs+1}.dat', rng.random((M, K))-0.5, fmt='%.17e')
+            f.write(soap_block(cs+1, f"n_columns = {K}\ndesc_sparse = 'gap/Qs_{cs+1}.dat'\n"
+                                     f"alphas_sparse = 'gap/alphas_{tag}_{cs+1}.dat'\n"))
+        for bt in range(1, T*T+1):
+            mb = 5 + bt
+            Q = np.vstack([unit_cols(rng.random((NB, mb))-0.5), unit_cols(rng.random((DIM, mb))),
+                           unit_cols(rng.random((DIM, mb)))])
+            dump(f'bond_{tag}_{bt}.dat', Q)
+            np.savetxt(f'gap/bond_alphas_{tag}_{bt}.dat', rng.random((mb, KB))-0.5, fmt='%.17e')
+            f.write(f"gap_beg site_bond\nbond_type = {bt}\nrcut = {RC_BOND}\nn_bond = {NB}\nzeta = 2\ndelta = 0.3\n"
+                    f"n_columns = {KB}\ndesc_sparse = 'gap/bond_{tag}_{bt}.dat'\n"
+                    f"alphas_sparse = 'gap/bond_alphas_{tag}_{bt}.dat'\ngap_end\n\n")
+for tag in ('energy', 'dip', 'pol'):
+    with open(f'input_{tag}', 'w') as f:
+        f.write(f"atoms_file = 'atoms.xyz'\npot_file = 'gap/{tag}.gap'\nn_species = 2\nspecies = C O\nmasses = 12.01 15.99\n")
+        if tag == 'energy': f.write("write_soap = .true.\n")

@@ -27,171 +27,160 @@
 
 module mpi_helper
 
+   use kinds
 
-  use types
+   use types
 
+contains
 
-  contains
+   subroutine allocate_soap_turbo_hypers(n_soap_turbo, n_species, n_sparse, dim, compress_P_nonzero, &
+                                        local_properties_n_sparse, local_properties_dim, has_local_properties, n_local_properties, &
+                                         compress_soap, desc)
 
+      integer, intent(in) :: n_soap_turbo
+      integer, intent(in) :: n_species(:)
+      integer, intent(in) :: n_sparse(:)
+      integer, intent(in) :: dim(:)
+      integer, intent(in) :: local_properties_n_sparse(:)
+      integer, intent(in) :: compress_P_nonzero(:)
+      integer, intent(in) :: n_local_properties(:)
+      integer, intent(in) :: local_properties_dim(:)
+      logical, intent(in) :: compress_soap(:)
+      logical, intent(in) :: has_local_properties(:)
 
-  subroutine allocate_soap_turbo_hypers(n_soap_turbo, n_species, n_sparse, dim, compress_P_nonzero, &
-       local_properties_n_sparse, local_properties_dim, has_local_properties, n_local_properties, &
-       compress_soap, desc)
+      type(soap_turbo), allocatable, intent(out) :: desc(:)
 
-!   Input variables
-    integer, intent(in) :: n_soap_turbo, n_species(:), n_sparse(:), dim(:), local_properties_n_sparse(:), &
-                           compress_P_nonzero(:), n_local_properties(:), local_properties_dim(:)
-    logical, intent(in) :: compress_soap(:), has_local_properties(:)
+      integer :: i
+      integer :: n_sp
+      integer :: d
+      integer :: cPnz
+      integer :: counter
 
-!   Output_variables
-    type(soap_turbo), allocatable, intent(out) :: desc(:)
+      allocate (desc(1:n_soap_turbo))
+      counter = 0
+      do i = 1, n_soap_turbo
+         n_sp = n_species(i)
+         desc(i)%n_species = n_sp
+         allocate (desc(i)%nf(1:n_sp))
+         allocate (desc(i)%rcut_hard(1:n_sp))
+         allocate (desc(i)%rcut_soft(1:n_sp))
+         allocate (desc(i)%atom_sigma_r(1:n_sp))
+         allocate (desc(i)%atom_sigma_t(1:n_sp))
+         allocate (desc(i)%atom_sigma_r_scaling(1:n_sp))
+         allocate (desc(i)%atom_sigma_t_scaling(1:n_sp))
+         allocate (desc(i)%amplitude_scaling(1:n_sp))
+         allocate (desc(i)%central_weight(1:n_sp))
+         allocate (desc(i)%global_scaling(1:n_sp))
+         allocate (desc(i)%alpha_max(1:n_sp))
+         allocate (desc(i)%species_types(1:n_sp))
+         n_sp = n_sparse(i)
+         desc(i)%n_sparse = n_sp
+         d = dim(i)
+         desc(i)%dim = d
+         cPnz = compress_P_nonzero(i)
+         desc(i)%compress_P_nonzero = cPnz
+         allocate (desc(i)%alphas(1:n_sp))
+         allocate (desc(i)%Qs(1:d, 1:n_sp))
+         !     Currently the cutoff does not get allocated
+         !      allocate( desc(i)%cutoff(1:n_sp) )
+         if (compress_soap(i)) then
+!           The representation this build broadcasts into. cPnz is meaningless
+!           on a device build, which never fills compress_P_nonzero.
+#ifdef _GPU
+            allocate (desc(i)%compress_soap_indices(1:d))
+#else
+            allocate (desc(i)%compress_P_el(1:cPnz))
+            allocate (desc(i)%compress_P_i(1:cPnz))
+            allocate (desc(i)%compress_P_j(1:cPnz))
+#endif
+         end if
+         if (has_local_properties(i)) then
+            desc(i)%n_local_properties = n_local_properties(i)
+            allocate (desc(i)%local_property_models(1:n_local_properties(i)))
+            ! actually this isn't that simple as one has to broadcast and allocate the local_property models
+            if (desc(i)%n_local_properties > 0) then
+               do j = 1, desc(i)%n_local_properties
+                  counter = counter + 1
+                  n_sp = local_properties_n_sparse(counter)
+                  d = local_properties_dim(counter)
+                  desc(i)%local_property_models(j)%n_sparse = n_sp
+                  desc(i)%local_property_models(j)%dim = d
+                  allocate (desc(i)%local_property_models(j)%alphas(1:n_sp))
+                  ! Assuming same dimension as from vdw implementation
+                  ! will just change d to the actual one read in
+                  allocate (desc(i)%local_property_models(j)%Qs(1:d, 1:n_sp))
+               end do
+            end if
 
-!   Internal variables
+         end if
+      end do
 
-    integer :: i, n_sp, d, cPnz, counter
+   end subroutine
 
-    allocate( desc(1:n_soap_turbo) )
-    counter = 0
-    do i = 1, n_soap_turbo
-       n_sp = n_species(i)
-       desc(i)%n_species = n_sp
-       allocate( desc(i)%nf(1:n_sp) )
-       allocate( desc(i)%rcut_hard(1:n_sp) )
-       allocate( desc(i)%rcut_soft(1:n_sp) )
-       allocate( desc(i)%atom_sigma_r(1:n_sp) )
-       allocate( desc(i)%atom_sigma_t(1:n_sp) )
-       allocate( desc(i)%atom_sigma_r_scaling(1:n_sp) )
-       allocate( desc(i)%atom_sigma_t_scaling(1:n_sp) )
-       allocate( desc(i)%amplitude_scaling(1:n_sp) )
-       allocate( desc(i)%central_weight(1:n_sp) )
-       allocate( desc(i)%global_scaling(1:n_sp) )
-       allocate( desc(i)%alpha_max(1:n_sp) )
-       allocate( desc(i)%species_types(1:n_sp) )
-       n_sp = n_sparse(i)
-       desc(i)%n_sparse = n_sp
-       d = dim(i)
-       desc(i)%dim = d
-       cPnz = compress_P_nonzero(i)
-       desc(i)%compress_P_nonzero = cPnz
-       allocate( desc(i)%alphas(1:n_sp) )
-       allocate( desc(i)%Qs(1:d, 1:n_sp) )
-       !     Currently the cutoff does not get allocated
-       !      allocate( desc(i)%cutoff(1:n_sp) )
-       if( compress_soap(i) )then
-          allocate( desc(i)%compress_P_el(1:cPnz) )
-          allocate( desc(i)%compress_P_i(1:cPnz) )
-          allocate( desc(i)%compress_P_j(1:cPnz) )
-       end if
-       if( has_local_properties(i) )then
-          desc(i)%n_local_properties = n_local_properties(i)
-          allocate( desc(i)%local_property_models(1:n_local_properties(i)))
-          ! actually this isn't that simple as one has to broadcast and allocate the local_property models
-          if ( desc(i)%n_local_properties > 0) then
-             do j = 1, desc(i)%n_local_properties
-                counter = counter + 1
-                n_sp = local_properties_n_sparse(counter)
-                d = local_properties_dim(counter)
-                desc(i)%local_property_models(j)%n_sparse = n_sp
-                desc(i)%local_property_models(j)%dim = d
-                allocate( desc(i)%local_property_models(j)%alphas(1:n_sp) )
-                ! Assuming same dimension as from vdw implementation
-                ! will just change d to the actual one read in
-                allocate( desc(i)%local_property_models(j)%Qs(1:d, 1:n_sp) )
-             end do
-          end if
+   subroutine allocate_distance_2b_hypers(n_distance_2b, n_sparse, desc)
 
-       end if
-    end do
+      integer, intent(in) :: n_distance_2b
+      integer, intent(in) :: n_sparse(:)
 
-  end subroutine
-!**************************************************************************
+      type(distance_2b), allocatable, intent(out) :: desc(:)
 
+      integer :: i
+      integer :: n_sp
 
+      allocate (desc(1:n_distance_2b))
 
+      do i = 1, n_distance_2b
+         n_sp = n_sparse(i)
+         desc(i)%n_sparse = n_sp
+         allocate (desc(i)%alphas(1:n_sp))
+         allocate (desc(i)%Qs(1:n_sp, 1:1))
+         allocate (desc(i)%cutoff(1:n_sp))
+      end do
 
-!**************************************************************************
-  subroutine allocate_distance_2b_hypers(n_distance_2b, n_sparse, desc)
+   end subroutine
 
-!   Input variables
-    integer, intent(in) :: n_distance_2b, n_sparse(:)
+   subroutine allocate_angle_3b_hypers(n_angle_3b, n_sparse, desc)
 
-!   Output_variables
-    type(distance_2b), allocatable, intent(out) :: desc(:)
+      integer, intent(in) :: n_angle_3b
+      integer, intent(in) :: n_sparse(:)
 
-!   Internal variables
-    integer :: i, n_sp
+      type(angle_3b), allocatable, intent(out) :: desc(:)
 
-    allocate( desc(1:n_distance_2b) )
+      integer :: i
+      integer :: n_sp
 
-    do i = 1, n_distance_2b
-      n_sp = n_sparse(i)
-      desc(i)%n_sparse = n_sp
-      allocate( desc(i)%alphas(1:n_sp) )
-      allocate( desc(i)%Qs(1:n_sp, 1:1) )
-      allocate( desc(i)%cutoff(1:n_sp) )
-    end do
+      allocate (desc(1:n_angle_3b))
 
-  end subroutine
-!**************************************************************************
+      do i = 1, n_angle_3b
+         n_sp = n_sparse(i)
+         desc(i)%n_sparse = n_sp
+         allocate (desc(i)%alphas(1:n_sp))
+         allocate (desc(i)%Qs(1:n_sp, 1:3))
+         allocate (desc(i)%cutoff(1:n_sp))
+      end do
 
+   end subroutine
 
+   subroutine allocate_core_pot_hypers(n_core_pot, n, desc)
 
+      integer, intent(in) :: n_core_pot
+      integer, intent(in) :: n(:)
 
+      type(core_pot), allocatable, intent(out) :: desc(:)
 
-!**************************************************************************
-  subroutine allocate_angle_3b_hypers(n_angle_3b, n_sparse, desc)
+      integer :: i
+      integer :: n_sp
 
-!   Input variables
-    integer, intent(in) :: n_angle_3b, n_sparse(:)
+      allocate (desc(1:n_core_pot))
 
-!   Output_variables
-    type(angle_3b), allocatable, intent(out) :: desc(:)
+      do i = 1, n_core_pot
+         n_sp = n(i)
+         desc(i)%n = n_sp
+         allocate (desc(i)%x(1:n_sp))
+         allocate (desc(i)%V(1:n_sp))
+         allocate (desc(i)%dVdx2(1:n_sp))
+      end do
 
-!   Internal variables
-    integer :: i, n_sp
-
-    allocate( desc(1:n_angle_3b) )
-
-    do i = 1, n_angle_3b
-      n_sp = n_sparse(i)
-      desc(i)%n_sparse = n_sp
-      allocate( desc(i)%alphas(1:n_sp) )
-      allocate( desc(i)%Qs(1:n_sp, 1:3) )
-      allocate( desc(i)%cutoff(1:n_sp) )
-    end do
-
-  end subroutine
-!**************************************************************************
-
-
-
-
-
-
-!**************************************************************************
-  subroutine allocate_core_pot_hypers(n_core_pot, n, desc)
-
-!   Input variables
-    integer, intent(in) :: n_core_pot, n(:)
-
-!   Output_variables
-    type(core_pot), allocatable, intent(out) :: desc(:)
-
-!   Internal variables
-    integer :: i, n_sp
-
-    allocate( desc(1:n_core_pot) )
-
-    do i = 1, n_core_pot
-      n_sp = n(i)
-      desc(i)%n = n_sp
-      allocate( desc(i)%x(1:n_sp) )
-      allocate( desc(i)%V(1:n_sp) )
-      allocate( desc(i)%dVdx2(1:n_sp) )
-    end do
-
-  end subroutine
-!**************************************************************************
-
+   end subroutine
 
 end module

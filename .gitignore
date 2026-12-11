@@ -2,3 +2,13 @@ bin/
 build/
 include/
 lib/
+tests/regression/baseline/turbogap.*
+bin-*/
+build-*/
+lib-*/
+include-*/
+profiling/
+.backup-*/
+*.bak
+
+__pycache__/
