@@ -7,7 +7,7 @@
 ! under "Internal variables".
 !
 ! Routines 7 -> 11 are the two-ended bond model (site_bond blocks). Routine 11
-! is the one the main program calls; it uses 8, 9 and 10.
+! is the one the main program calls; it uses 8, 9, 10a and 10.
 !
 ! Suggested order: 1 -> 11. After each one run
 !     make && bin/tensor_test
@@ -19,6 +19,14 @@
 module tensor_methods
 
   use types
+
+! SOAP kernels of one site_bond block, computed once per frame by routine 11
+! (through routine 10a) and looked up for every bond:
+!   Ki(m, column) = q_i . Qi_m   for this rank's atoms of the block's central species
+!   Kj(m, column) = q_j . Qj_m   for the bond-end atoms of the block's neighbour species
+  type bond_kernels
+    real*8, allocatable :: Ki(:, :), Kj(:, :)
+  end type bond_kernels
 
   contains
 
@@ -400,6 +408,35 @@ module tensor_methods
 !    Entries beyond n_bonds are not read by the caller.
 !    Local arrays that depend on C can be sized from the argument, e.g.
 !    radial(1:n_channels), as radial is sized from readout in routine 4.
+!
+!    HOW THE SUM OVER k IS DONE. Looping over k for every j costs n_bonds**2
+!    steps. With L = 2 the Legendre polynomials are P_0 = 1, P_1 = x,
+!    P_2 = (3x**2 - 1)/2 with x = u_j . u_k, so the sum over k splits into
+!    three sums that do not depend on j ("moments"), one set per channel c and
+!    species t, accumulated in ONE pass over the bonds:
+!
+!      M0 = sum_k R_c(r_k)                 1 number
+!      M1 = sum_k R_c(r_k) * u_k           3 numbers
+!      M2 = sum_k R_c(r_k) * u_k u_k^T     6 numbers (xx yy zz xy yz zx)
+!
+!    and then for bond j
+!
+!      l = 0:  M0
+!      l = 1:  u_j . M1
+!      l = 2:  1.5 * u_j^T M2 u_j - 0.5 * M0
+!
+!    The moments include k = j, which the formula excludes. Bond j's own term
+!    is R_c(r_j) * P_l(1) = R_c(r_j) for every l, so it is subtracted from the
+!    slot of j's own species.
+!
+!    That subtraction is exact arithmetic on paper but not in the computer: it
+!    leaves rounding noise of about 1e-16 times the size of the moments. When
+!    the other bonds contribute much less than bond j itself (j is the atom's
+!    only bond, or the others sit right at the cutoff), the noise is no longer
+!    small next to the answer, and scaling to unit length would blow it up. For
+!    such a bond, and only then, the sum over k is done directly, as the formula
+!    is written. This is rare, so the cost stays linear in the number of bonds.
+!    If bond_lmax is ever raised, the moments need one more set per order.
   subroutine get_bond_descriptors(rjs, xyz, neighbor_species, n_species, rcut, n_channels, n_bonds, bond_entry, b)
 
     implicit none
@@ -411,46 +448,94 @@ module tensor_methods
     integer, intent(out) :: n_bonds, bond_entry(:)
     real*8, intent(out) :: b(:, :)
 !   Internal variables
-    real*8 :: radial(1:n_channels), cos_jik, P(1:bond_lmax+1), A(n_channels, n_species, bond_lmax+1), norm
-    integer :: j, k, jb, l, jch, kch, kt, idx
-    
+!   Per bond: radial basis, unit vector, species. Sized for the whole slice,
+!   so nothing is allocated here; only the first n_bonds entries are used.
+    real*8 :: radial(1:n_channels, 1:size(rjs)), u(1:3, 1:size(rjs))
+    integer :: species(1:size(rjs))
+!   Moments, per channel c and species t
+    real*8 :: M0(1:n_channels, 1:n_species), M1(1:3, 1:n_channels, 1:n_species), M2(1:6, 1:n_channels, 1:n_species)
+!   The sum over k for one bond j. Index order (l, t, c) is the order the
+!   descriptor index runs in, so A is copied into b as it lies in memory.
+    real*8 :: A(1:bond_lmax + 1, 1:n_species, 1:n_channels)
+    real*8 :: w(1:6), norm_a, norm_r, small_sum, x, P(1:bond_lmax + 1)
+    integer :: j, k, jb, c, t, a_ch, idx, n_a
+
 !   YOUR CODE
+    if( bond_lmax /= 2 )then
+        write(*,*) "ERROR: get_bond_descriptors is written for bond_lmax = 2"
+        stop
+    end if
     n_bonds = 0
-    bond_entry = 0
-    b = 0.d0
     do j = 2, size(rjs)
         if( rjs(j) < rcut)then
             n_bonds = n_bonds + 1
             bond_entry(n_bonds) = j
         end if
     end do
+
+!   Pass 1, once per bond: its radial basis and unit vector, added to the moments
+    M0 = 0.d0
+    M1 = 0.d0
+    M2 = 0.d0
     do jb = 1, n_bonds
-        A = 0.d0
-        do k = 1, n_bonds
-            if( bond_entry(jb) == bond_entry(k) )cycle
-            call radial_basis(rjs(bond_entry(k)), rcut, n_channels, radial)
-            cos_jik = dot_product(xyz(:, bond_entry(jb)), xyz(:, bond_entry(k))) / (rjs(bond_entry(jb)) * rjs(bond_entry(k)))
-            cos_jik = max(-1.d0, min(1.d0, cos_jik))
-            call legendre_polynomials(cos_jik, bond_lmax, P)
-            do l = 1, bond_lmax + 1
-                A(:, neighbor_species(bond_entry(k)), l) = A(:, neighbor_species(bond_entry(k)), l) + radial(:) * P(l)
-            end do
+        j = bond_entry(jb)
+        call radial_basis(rjs(j), rcut, n_channels, radial(:, jb))
+        u(:, jb) = xyz(:, j) / rjs(j)
+        species(jb) = neighbor_species(j)
+        t = species(jb)
+        w = [u(1, jb)**2, u(2, jb)**2, u(3, jb)**2, u(1, jb)*u(2, jb), u(2, jb)*u(3, jb), u(3, jb)*u(1, jb)]
+        do c = 1, n_channels
+            M0(c, t) = M0(c, t) + radial(c, jb)
+            M1(:, c, t) = M1(:, c, t) + radial(c, jb) * u(:, jb)
+            M2(:, c, t) = M2(:, c, t) + radial(c, jb) * w
         end do
-        call radial_basis(rjs(bond_entry(jb)), rcut, n_channels, radial)
-        idx = 0
-        do jch = 1, n_channels
-            do kch = 1, n_channels
-                do kt = 1, n_species
-                    do l = 1, bond_lmax+1
-                        idx = idx + 1
-                        b(idx, jb) = radial(jch) * A(kch, kt, l)
-                    end do
+    end do
+!   A result below this, after the subtraction in pass 2, has lost more than
+!   three of its sixteen digits to rounding: it is then recomputed directly
+    small_sum = 1.d-3 * dsqrt(sum(M0**2))
+
+!   Pass 2, once per bond: read the three Legendre orders off the moments
+    n_a = size(A)
+    do jb = 1, n_bonds
+!       u_j u_j^T in the same order as M2; the off-diagonal terms appear twice
+!       in u_j^T M2 u_j, hence the factor 2
+        w = [u(1, jb)**2, u(2, jb)**2, u(3, jb)**2, &
+             2.d0*u(1, jb)*u(2, jb), 2.d0*u(2, jb)*u(3, jb), 2.d0*u(3, jb)*u(1, jb)]
+        do c = 1, n_channels
+            do t = 1, n_species
+                A(1, t, c) = M0(c, t)
+                A(2, t, c) = dot_product(u(:, jb), M1(:, c, t))
+                A(3, t, c) = 1.5d0 * dot_product(w, M2(:, c, t)) - 0.5d0 * M0(c, t)
+            end do
+!           Take bond j itself out again: P_l(1) = 1 for every l
+            A(:, species(jb), c) = A(:, species(jb), c) - radial(c, jb)
+        end do
+!       b = (radial of bond j) x A, scaled to unit length. The length of such a
+!       product is the product of the two lengths.
+        norm_a = dsqrt(sum(A**2))
+        if( norm_a < small_sum )then
+!           The rare case: the plain sum over the other bonds k
+            A = 0.d0
+            do k = 1, n_bonds
+                if( k == jb )cycle
+                x = max(-1.d0, min(1.d0, dot_product(u(:, jb), u(:, k))))
+                call legendre_polynomials(x, bond_lmax, P)
+                do c = 1, n_channels
+                    A(:, species(k), c) = A(:, species(k), c) + radial(c, k) * P
                 end do
             end do
-        end do
-        norm = dsqrt(dot_product(b(:, jb), b(:, jb)))
-        if( norm > 0.d0)then
-            b(:, jb) = b(:, jb) / norm
+            norm_a = dsqrt(sum(A**2))
+        end if
+        norm_r = dsqrt(sum(radial(:, jb)**2))
+        if( norm_a == 0.d0 .or. norm_r == 0.d0 )then
+!           No other bond: the descriptor stays zero
+            b(:, jb) = 0.d0
+        else
+            idx = 0
+            do a_ch = 1, n_channels
+                b(idx+1:idx+n_a, jb) = (radial(a_ch, jb) / (norm_r * norm_a)) * reshape(A, [n_a])
+                idx = idx + n_a
+            end do
         end if
     end do
 !   END YOUR CODE
@@ -509,43 +594,104 @@ module tensor_methods
 
 
 !**************************************************************************
-! 10. Bond scalars of one site_bond block: the two-ended kernel.
+! 10a. SOAP kernels of a list of atoms against one set of sparse SOAP vectors.
 !
-!      t(k, j) = delta**2 * sum_m [ (b_j . Qb_m) * (q_i . Qi_m) * (q_j . Qj_m) ]**zeta * alphas(k, m)
+!      kernel(m, a) = q_atoms(a) . Q_m
 !
-!      b(1:n_bond, 1:n_bonds)        bond descriptors of the bonds in this block
-!      soap_i(1:n_soap)              SOAP of the centre atom (the same for all bonds)
-!      soap_j(1:n_soap, 1:n_bonds)   SOAP of each bond's neighbour atom
-!      Qb, Qi, Qj(:, 1:n_sparse)     the three parts of each sparse bond m
-!      alphas(1:K_b, 1:n_sparse)
-!      t(1:K_b, 1:n_bonds)
+!      soap_store(1:n_soap, :)     SOAP vector of every atom, column = atom id
+!      atoms(1:n_atoms)            the atom ids wanted
+!      Q(1:n_soap, 1:n_sparse)     Qi or Qj of a site_bond block
+!      kernel(1:n_sparse, 1:n_atoms)   allocated here; one COLUMN per atom, so
+!                                  that kernel(:, a) is one contiguous block
 !
-!     Three dot products MULTIPLIED, then the power: a sparse bond only counts
-!     when the bond AND both end atoms resemble it. Like routine 5, this is
-!     matrix products with an element-wise step in between. n_bonds can be 0.
-  subroutine get_bond_scalars(b, soap_i, soap_j, Qb, Qi, Qj, alphas, delta, zeta, t)
+!     One matrix product for all the atoms at once. This is what lets routine
+!     11 compute every atom's dot products ONCE per frame, instead of once for
+!     every bond the atom takes part in. n_atoms can be 0.
+  subroutine get_soap_kernels(soap_store, atoms, Q, kernel)
 
     implicit none
 
 !   Input variables
-    real*8, intent(in) :: b(:, :), soap_i(:), soap_j(:, :), Qb(:, :), Qi(:, :), Qj(:, :), alphas(:, :), delta, zeta
+    real*8, intent(in) :: soap_store(:, :), Q(:, :)
+    integer, intent(in) :: atoms(:)
+!   Output variables
+    real*8, allocatable, intent(out) :: kernel(:, :)
+!   Internal variables
+    integer :: n_soap, n_sparse, n_atoms, a
+    real*8, allocatable :: soap(:, :)
+
+    n_soap = size(Q, 1)
+    n_sparse = size(Q, 2)
+    n_atoms = size(atoms)
+    allocate( kernel(1:n_sparse, 1:n_atoms) )
+    if( n_atoms == 0 .or. n_sparse == 0 )return
+!   dgemm needs the wanted columns next to each other: copy them out once
+    allocate( soap(1:n_soap, 1:n_atoms) )
+    do a = 1, n_atoms
+        soap(:, a) = soap_store(:, atoms(a))
+    end do
+!   kernel = Q^T soap
+    call dgemm("t", "n", n_sparse, n_atoms, n_soap, 1.d0, Q, n_soap, soap, n_soap, 0.d0, kernel, n_sparse)
+    deallocate( soap )
+
+  end subroutine
+!**************************************************************************
+
+
+
+
+!**************************************************************************
+! 10. Bond scalars of one site_bond block: the two-ended kernel.
+!
+!      t(k, j) = delta**2 * sum_m [ (b_j . Qb_m) * (q_i . Qi_m) * (q_j . Qj_m) ]**zeta * alphas(k, m)
+!
+!      b(1:n_bond, 1:n_bonds)          bond descriptors of the bonds in this block
+!      kernel_i(1:n_sparse)            q_i . Qi_m of the centre atom (the same for
+!                                      all bonds)
+!      kernel_j(1:n_sparse, 1:n_bonds) q_j . Qj_m of each bond's neighbour atom
+!      Qb(1:n_bond, 1:n_sparse)        bond part of each sparse bond m
+!      alphas(1:K_b, 1:n_sparse)
+!      t(1:K_b, 1:n_bonds)
+!
+!     The two SOAP dot products arrive READY-MADE (routine 10a, called once per
+!     frame by routine 11): they belong to atoms, not to bonds, so computing
+!     them here would repeat the same numbers for every bond of an atom.
+!
+!     Three dot products MULTIPLIED, then the power: a sparse bond only counts
+!     when the bond AND both end atoms resemble it. Like routine 5, this is
+!     matrix products with an element-wise step in between. n_bonds can be 0.
+  subroutine get_bond_scalars(b, kernel_i, kernel_j, Qb, alphas, delta, zeta, t)
+
+    implicit none
+
+!   Input variables
+    real*8, intent(in) :: b(:, :), kernel_i(:), kernel_j(:, :), Qb(:, :), alphas(:, :), delta, zeta
 !   Output variables
     real*8, intent(out) :: t(:, :)
 !   Internal variables
-    real*8 :: dot_b, dot_i, dot_j
-    integer :: m, j, k
+    integer :: n_bond, n_bonds, n_sparse, n_cols, j, power
+    real*8, allocatable :: Kmat(:, :)
 
 !   YOUR CODE
-    t = 0.d0
-    do m = 1, size(Qb, 2)
-        dot_i = dot_product(soap_i(:), Qi(:, m))
-        do j = 1, size(b, 2)
-            dot_b = dot_product(b(:, j), Qb(:, m))
-            dot_j = dot_product(soap_j(:, j), Qj(:, m))
-            t(:, j) = t(:, j) + ((dot_b * dot_i * dot_j) ** nint(zeta)) * alphas(:, m)
-        end do
+    n_bond = size(b, 1)
+    n_bonds = size(b, 2)
+    n_sparse = size(Qb, 2)
+    n_cols = size(alphas, 1)
+!   dgemm must not be called with nothing to multiply (as in routine 5)
+    if( n_bonds == 0 )return
+!   Kmat(m, j) = b_j . Qb_m for all bonds and sparse bonds in one product,
+!   Kmat = Qb^T b. One column per bond.
+    allocate( Kmat(1:n_sparse, 1:n_bonds) )
+    call dgemm("t", "n", n_sparse, n_bonds, n_bond, 1.d0, Qb, n_bond, b, n_bond, 0.d0, Kmat, n_sparse)
+!   Element-wise step: times the two SOAP kernels, then the power. The
+!   exponent is converted to an integer once, not once per element.
+    power = nint(zeta)
+    do j = 1, n_bonds
+        Kmat(:, j) = (Kmat(:, j) * kernel_i(:) * kernel_j(:, j))**power
     end do
-    t(:, :) = t(:, :) * delta ** 2
+!   t = delta**2 * alphas Kmat
+    call dgemm("n", "n", n_cols, n_bonds, n_sparse, delta**2, alphas, n_cols, Kmat, n_sparse, 0.d0, t, n_cols)
+    deallocate( Kmat )
 !   END YOUR CODE
 
   end subroutine
@@ -569,26 +715,33 @@ module tensor_methods
 !                             types.f90). All blocks share one rcut.
 !     tensor(1:D)             the running frame total: ADD to it
 !
-!     What has to happen, for each atom i of the slice:
+!     Two parts.
+!
+!     PART 1, once per frame: the SOAP kernels of every atom that will be needed.
+!       - go through the neighbour list once and note (a) the atom id and species
+!         of each centre atom, (b) the species of every atom that is the far end
+!         of a bond
+!       - give each of those atoms a column number, counted within its species
+!       - for each block: one call of routine 10a with Qi for the centres of the
+!         block's central species, one with Qj for the bond ends of the block's
+!         neighbour species
+!
+!     PART 2, for each atom i of the slice:
 !       - its bonds and their descriptors: routine 8, once per atom, on the
 !         atom's own part of the arrays
 !       - for each block whose central_species is the species of atom i:
 !           . keep the bonds whose neighbour has the block's neighbor_species
-!           . collect their descriptors and the SOAP vector of each neighbour
-!             (soap_store, through the modulo above); the centre's SOAP vector
-!             is the column of atom i itself
-!           . their scalars: routine 10, with the block's Qb, Qi, Qj, alphas,
-!             delta and zeta
+!           . collect their descriptors and, from part 1, the kernel column of
+!             each neighbour; the centre's kernel is the column of atom i itself
+!           . their scalars: routine 10, with the block's Qb, alphas, delta, zeta
 !           . for each kept bond: its geometry g(1:D, 1:K_b) from routine 9,
 !             then  tensor = tensor + sum_k g(:, k) * t(k, bond)
 !     K_b = D/3 (1 for a dipole, 2 for a polarisability); D = readout%n_dim.
 !     The bond descriptor has C**2 * n_species * (bond_lmax + 1) entries, with
 !     C = readout%bond_channels: pass that to routine 8 as its n_channels.
 !
-!     Things to watch: where atom i's entries start in the arrays (a running
-!     offset, as k is in routine 4); an atom can have no bond of a block's
-!     neighbour species; arrays whose size depends on the atom must be
-!     allocated and deallocated inside the loop.
+!     Memory: part 1 holds n_sparse numbers per atom and block, about as much as
+!     soap_store itself when n_sparse is similar to the SOAP length.
   subroutine add_bond_blocks(n_neigh, neighbors_list, rjs, xyz, neighbor_species, n_total_sites, n_species, &
                              readout, soap_store, tensor)
 
@@ -601,36 +754,109 @@ module tensor_methods
 !   In/out variables
     real*8, intent(inout) :: tensor(:)
 !   Internal variables
-    integer :: i, ib, m, jb, k, off, n, n_bonds, n_max
+    integer :: i, ib, m, jb, k, off, n, n_bonds, n_max, n_keep, n_local, n_sparse, n_sparse_max, atom, s
     integer, allocatable :: bond_entry(:), keep(:)
-    real*8, allocatable :: b(:, :), t(:, :)
-    real*8 :: g(1:readout%n_dim, 1:readout%n_dim/3)
+!   Part 1: centre(i), centre_species(i), column_i(i) for this rank's atoms;
+!   end_species(atom), column_j(atom) for every atom of the unit cell
+!   (end_species = 0: the atom is not the far end of any bond of this rank)
+    integer, allocatable :: centre(:), centre_species(:), column_i(:), end_species(:), column_j(:), n_of_species(:)
+    type(bond_kernels), allocatable :: kernels(:)
+    real*8, allocatable :: b(:, :), b_keep(:, :), kernel_j_keep(:, :), t(:, :)
+    real*8 :: g(1:readout%n_dim, 1:readout%n_dim/3), rcut
 
 !   YOUR CODE
     if( readout%n_bond_blocks == 0 )return
+    n_local = size(n_neigh)
+    rcut = readout%bond(1)%rcut
+
+!   PART 1 ------------------------------------------------------------------
+!   One pass over the neighbour list: who is a centre, who is a bond end
+    allocate( centre(1:n_local), centre_species(1:n_local), column_i(1:n_local) )
+    allocate( end_species(1:n_total_sites), column_j(1:n_total_sites), n_of_species(1:n_species) )
+    end_species = 0
+    off = 0
+    do i = 1, n_local
+        centre(i) = modulo(neighbors_list(off+1) - 1, n_total_sites) + 1
+        centre_species(i) = neighbor_species(off+1)
+        do k = off + 2, off + n_neigh(i)
+            if( rjs(k) < rcut )then
+                end_species(modulo(neighbors_list(k) - 1, n_total_sites) + 1) = neighbor_species(k)
+            end if
+        end do
+        off = off + n_neigh(i)
+    end do
+!   Column numbers, counted separately for each species: the kernels of a
+!   block only hold the atoms of the block's species
+    n_of_species = 0
+    do i = 1, n_local
+        s = centre_species(i)
+        n_of_species(s) = n_of_species(s) + 1
+        column_i(i) = n_of_species(s)
+    end do
+    n_of_species = 0
+    column_j = 0
+    do atom = 1, n_total_sites
+        s = end_species(atom)
+        if( s == 0 )cycle
+        n_of_species(s) = n_of_species(s) + 1
+        column_j(atom) = n_of_species(s)
+    end do
+!   The kernels. pack keeps the order of the lists, so the columns come out in
+!   the order they were numbered above.
+    allocate( kernels(1:readout%n_bond_blocks) )
+    n_sparse_max = 0
+    do ib = 1, readout%n_bond_blocks
+        associate( blk => readout%bond(ib) )
+        call get_soap_kernels(soap_store, pack(centre, centre_species == blk%central_species), blk%Qi, kernels(ib)%Ki)
+        call get_soap_kernels(soap_store, pack([(atom, atom = 1, n_total_sites)], end_species == blk%neighbor_species), &
+                              blk%Qj, kernels(ib)%Kj)
+        n_sparse_max = max(n_sparse_max, size(blk%Qb, 2))
+        end associate
+    end do
+
+!   PART 2 ------------------------------------------------------------------
 !   Sized once for the atom with the most neighbours, instead of once per atom
     n_max = maxval(n_neigh)
-    allocate( bond_entry(1:n_max) )
+    allocate( bond_entry(1:n_max), keep(1:n_max) )
     allocate( b(1:readout%bond_channels**2 * n_species * (bond_lmax + 1), 1:n_max) )
+    allocate( b_keep(1:size(b, 1), 1:n_max) )
+    allocate( kernel_j_keep(1:n_sparse_max, 1:n_max) )
     allocate( t(1:size(g, 2), 1:n_max) )
 
     off = 0
-    do i = 1, size(n_neigh)
+    do i = 1, n_local
         n = n_neigh(i)
+!       No block has this atom's species as its centre: its descriptors would
+!       never be used
+        if( .not. any(readout%bond(:)%central_species == centre_species(i)) )then
+            off = off + n
+            cycle
+        end if
 !       Atom i owns entries off+1 .. off+n; entry off+1 is the atom itself
         call get_bond_descriptors(rjs(off+1:off+n), xyz(:, off+1:off+n), neighbor_species(off+1:off+n), n_species, &
-                                  readout%bond(1)%rcut, readout%bond_channels, n_bonds, bond_entry, b)
+                                  rcut, readout%bond_channels, n_bonds, bond_entry, b)
         do ib = 1, readout%n_bond_blocks
             associate( blk => readout%bond(ib) )
-            if( blk%central_species /= neighbor_species(off+1) )cycle
-!           keep = which of this atom's bonds (1 .. n_bonds) end on the block's neighbour species
-            keep = pack([(jb, jb = 1, n_bonds)], neighbor_species(off + bond_entry(1:n_bonds)) == blk%neighbor_species)
-            call get_bond_scalars(b(:, keep), &
-                                  soap_store(:, modulo(neighbors_list(off+1) - 1, n_total_sites) + 1), &
-                                  soap_store(:, modulo(neighbors_list(off + bond_entry(keep)) - 1, n_total_sites) + 1), &
-                                  blk%Qb, blk%Qi, blk%Qj, blk%alphas, blk%delta, blk%zeta, t(:, 1:size(keep)))
-            do m = 1, size(keep)
-                k = off + bond_entry(keep(m))
+            if( blk%central_species /= centre_species(i) )cycle
+            n_sparse = size(blk%Qb, 2)
+!           Keep the bonds that end on the block's neighbour species: keep(m) is
+!           the list entry of the m-th kept bond. Its descriptor and its
+!           neighbour's kernel column are copied next to each other.
+            n_keep = 0
+            do jb = 1, n_bonds
+                k = off + bond_entry(jb)
+                if( neighbor_species(k) /= blk%neighbor_species )cycle
+                n_keep = n_keep + 1
+                keep(n_keep) = k
+                b_keep(:, n_keep) = b(:, jb)
+                atom = modulo(neighbors_list(k) - 1, n_total_sites) + 1
+                kernel_j_keep(1:n_sparse, n_keep) = kernels(ib)%Kj(:, column_j(atom))
+            end do
+            call get_bond_scalars(b_keep(:, 1:n_keep), kernels(ib)%Ki(:, column_i(i)), &
+                                  kernel_j_keep(1:n_sparse, 1:n_keep), blk%Qb, blk%alphas, blk%delta, blk%zeta, &
+                                  t(:, 1:n_keep))
+            do m = 1, n_keep
+                k = keep(m)
                 call get_bond_geometry(rjs(k), xyz(:, k), blk%rcut, readout%model_type, g)
                 tensor = tensor + matmul(g, t(:, m))
             end do

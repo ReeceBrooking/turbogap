@@ -961,10 +961,19 @@ Python: `gap_models.bond_entities` (the lines building `w`, `A` and `b`).
 
 Python: `gap_models.bond_entities` (`fc`, `geo`).
 
-**10. `get_bond_scalars(b, soap_i, soap_j, Qb, Qi, Qj, alphas, delta, zeta, t)`**
-for the bonds of one atom that belong to one block:
+**10a. `get_soap_kernels(soap_store, atoms, Q, kernel)`** for a list of atoms
+and the `Qi` or `Qj` of one block, one matrix product:
 
-    t(k, j) = δ² · Σ_m [ (b_j · Qb_m) · (q_i · Qi_m) · (q_j · Qj_m) ]^ζ · alphas(k, m)
+    kernel(m, a) = q_atoms(a) · Q_m
+
+Routine 11 calls it twice per block and frame, so each atom's SOAP dot products
+are computed once and not once per bond the atom takes part in.
+
+**10. `get_bond_scalars(b, kernel_i, kernel_j, Qb, alphas, delta, zeta, t)`**
+for the bonds of one atom that belong to one block. `kernel_i(m) = q_i · Qi_m`
+and `kernel_j(m, j) = q_j · Qj_m` come ready-made from routine 10a:
+
+    t(k, j) = δ² · Σ_m [ (b_j · Qb_m) · kernel_i(m) · kernel_j(m, j) ]^ζ · alphas(k, m)
 
 Python: `gap_dipole._gram` (the product) and `gap_dipole._phi_frame`.
 
@@ -989,8 +998,10 @@ block either.
 ### 11.5 Cost
 
 The neighbour list now reaches 6.5 Å: about 110 neighbours per atom in water
-against 25 at 4 Å. Routine 8 is a double loop over an atom's bonds, about 12 000
-angle evaluations per atom, each adding into 12 slots per radial channel `a`.
-Routine 10 is three matrix products per block with `n_bonds × 500` kernel
-entries. Both are small next to the SOAP descriptor, but routine 8 is where a
-careless inner loop would show.
+against 25 at 4 Å. Written as the formula reads, routine 8 is a double loop
+over an atom's bonds, about 12 000 angle evaluations per atom; it is instead
+done with per-atom moments in one pass over the bonds. The two SOAP dot
+products of routine 10 belong to atoms, not bonds, so routine 11 computes them
+once per frame (routine 10a) and routine 10 is two matrix products per atom and
+block with `n_bonds × 500` kernel entries. The reasoning and the measured
+speedups are in `tensor_methods_performance.md`.

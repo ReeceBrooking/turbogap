@@ -182,7 +182,9 @@ program tensor_test
   Qj2(:, 2) = [1.d0, 0.d0]
   alphas(:, 1) = [1.d0, 2.d0]
   alphas(:, 2) = [3.d0, 4.d0]
-  call get_bond_scalars(bb, qi, qj, Qb, Qi2, Qj2, alphas, 2.d0, 2.d0, t)
+! The routine takes the two SOAP dot products ready-made (routine 11 computes
+! them once per frame): centre (1, 0), neighbour (0.6, 0.6).
+  call get_bond_scalars(bb, matmul(transpose(Qi2), qi), matmul(transpose(Qj2), qj), Qb, alphas, 2.d0, 2.d0, t)
   call check_real("10. bond scalars (two-ended kernel)", t(:, 1), [1.44d0, 2.88d0])
 
 ! 11. Bond blocks, whole ---------------------------------------------------------
