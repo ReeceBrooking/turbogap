@@ -220,6 +220,12 @@ contains
          write (*, *) "ERROR: the dipole cross group is not implemented; cross_channels must be 0"
          call turbogap_abort()
       end if
+!   The cross group reads the first C_x of the C radial channels
+      if (readout%cross_channels > readout%n_channels) then
+         write (*, *) "ERROR: tensor_readout cross_channels =", readout%cross_channels, &
+            "exceeds n_channels =", readout%n_channels, "; the cross group uses the first cross_channels channels"
+         call turbogap_abort()
+      end if
 !   D, K1 and K follow from the numbers just read
       call get_readout_sizes(readout, size(species_types))
       if (readout%rcut > rcut_max) then
@@ -346,6 +352,12 @@ contains
       end if
       if (bond_file_desc == "none" .or. bond_file_alphas == "none") then
          write (*, *) "ERROR: a site_bond block needs desc_sparse and alphas_sparse"
+         call turbogap_abort()
+      end if
+!   get_bond_scalars raises the kernel to nint(zeta)
+      if (readout%bond(n)%zeta < 1.d0 .or. readout%bond(n)%zeta /= dble(nint(readout%bond(n)%zeta))) then
+         write (*, *) "ERROR: site_bond zeta must be a whole number >= 1 (non-integer powers are not implemented), got", &
+            readout%bond(n)%zeta
          call turbogap_abort()
       end if
       call read_tensor_alphas_and_descriptors(bond_file_desc, bond_file_alphas, readout%bond(n)%n_columns, &

@@ -137,7 +137,21 @@ contains
          call refuse("tensor (dipole/polarisability) models are not available in the GPU build")
 #endif
          if (params%do_md .or. params%do_mc) then
-            call refuse("a dipole/polarisability .gap file cannot be used for MD or MC")
+            call refuse("a dipole/polarisability .gap file cannot be used for MD, MC or i-PI; run it in predict mode")
+         end if
+!        Options the tensor branch of the main loop would skip without a word
+         if (params%write_soap .or. params%write_derivatives) then
+            call refuse("write_soap and write_derivatives (and soap mode) are not implemented for a "// &
+                        "dipole/polarisability model; write the SOAP vectors with the energy model")
+         end if
+         if (params%do_nested_sampling) then
+            call refuse("nested sampling is not implemented for a dipole/polarisability model")
+         end if
+         if (params%do_exp .or. params%do_ir .or. params%do_xps) then
+            call refuse("experimental, IR and XPS terms are not implemented for a dipole/polarisability model")
+         end if
+         if (trim(params%vdw_type) /= "none" .or. trim(params%estat_method) /= "none") then
+            call refuse("vdw_type and estat_method must be none with a dipole/polarisability model")
          end if
          if (trim(params%dd_type) /= "none") then
             call refuse("a dipole/polarisability .gap file needs dd_type = none")
@@ -145,6 +159,24 @@ contains
          if (any(model%soap_turbo_hypers(1:model%n_soap_turbo)%is_dipole_model)) then
             call refuse("a tensor_readout block cannot be combined with a soap_turbo dipole block")
          end if
+!        One soap_turbo block per species, each for that species alone: a block
+!        for all species (central_species = 0) or two for one species would
+!        add the same atoms twice
+         do i = 1, model%n_soap_turbo
+            if (model%soap_turbo_hypers(i)%central_species < 1 .or. &
+                model%soap_turbo_hypers(i)%central_species > model%n_species .or. &
+                count(model%soap_turbo_hypers(1:model%n_soap_turbo)%central_species == &
+                      model%soap_turbo_hypers(i)%central_species) > 1) then
+               call refuse("each soap_turbo block of a dipole/polarisability model needs its own central_species, "// &
+                           "between 1 and n_species")
+            end if
+!           get_site_scalars raises the kernel to nint(zeta)
+            if (model%soap_turbo_hypers(i)%zeta < 1.d0 .or. &
+                model%soap_turbo_hypers(i)%zeta /= dble(nint(model%soap_turbo_hypers(i)%zeta))) then
+               call refuse("the zeta of a soap_turbo block of a dipole/polarisability model must be a whole number >= 1; "// &
+                           "non-integer powers are not implemented")
+            end if
+         end do
          do i = 1, readout%n_bond_blocks
             if (size(readout%bond(i)%Qi, 1) /= size(readout%bond(1)%Qi, 1) .or. readout%bond(i)%rcut /= readout%bond(1)%rcut) then
                call refuse("all site_bond blocks must share one SOAP length and one rcut")
@@ -154,14 +186,6 @@ contains
             do i = 1, model%n_soap_turbo
                if (model%soap_turbo_hypers(i)%dim /= size(readout%bond(1)%Qi, 1)) then
                   call refuse("the SOAP length of the site_bond blocks differs from a soap_turbo block's")
-               end if
-!              The bond blocks use ONE SOAP vector per atom, the one of the
-!              soap_turbo block of its species. Two blocks for the same atoms
-!              would leave it open which of the two that is.
-               if (model%soap_turbo_hypers(i)%central_species == 0 .or. &
-                   count(model%soap_turbo_hypers(1:model%n_soap_turbo)%central_species == &
-                         model%soap_turbo_hypers(i)%central_species) > 1) then
-                  call refuse("with site_bond blocks, each soap_turbo block needs its own central_species")
                end if
             end do
          end if
