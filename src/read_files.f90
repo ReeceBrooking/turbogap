@@ -886,7 +886,6 @@ contains
    end subroutine
 !**************************************************************************
 
-
 !**************************************************************************
 ! This reads the input file
    subroutine read_input_file(n_species, mode, params, rank)
@@ -6210,11 +6209,11 @@ contains
                      backspace (10)
                      read (10, *, iostat=iostatus) cjunk, cjunk, soap_turbo_hypers(n_soap_turbo)%file_desc
 !             STAGED (tensor readout): K of this block; 0 (the default) for an energy block
-                  !> @kw n_columns
-                  !> Number of weight columns K of a tensor model's soap_turbo block: alphas_sparse then holds K
-                  !> numbers per sparse point. It must equal the K that the tensor_readout block implies. Leave
-                  !> it out of an ordinary energy model.
-                  !> @see alphas_sparse
+                     !> @kw n_columns
+                     !> Number of weight columns K of a tensor model's soap_turbo block: alphas_sparse then holds K
+                     !> numbers per sparse point. It must equal the K that the tensor_readout block implies. Leave
+                     !> it out of an ordinary energy model.
+                     !> @see alphas_sparse
                   else if (keyword == "n_columns") then
                      backspace (10)
                      read (10, *, iostat=iostatus) cjunk, cjunk, soap_turbo_hypers(n_soap_turbo)%n_columns

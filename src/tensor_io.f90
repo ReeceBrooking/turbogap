@@ -65,80 +65,80 @@ contains
                write (*, *) "ERROR: tensor_readout target must be dipole or polarisability, got ", trim(tensor_string)
                stop
             end if
-         !> @kw rcut
-         !> Cutoff radius of the readout geometry: neighbours closer than this contribute to an atom's
-         !> readout. It can differ from the SOAP cutoff.
-         !> @units A
+            !> @kw rcut
+            !> Cutoff radius of the readout geometry: neighbours closer than this contribute to an atom's
+            !> readout. It can differ from the SOAP cutoff.
+            !> @units A
          else if (keyword == "rcut") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%rcut
-         !> @kw n_channels
-         !> Number of radial channels C of the readout geometry (warped Chebyshev polynomials times
-         !> the cutoff function).
-         !> @see cross_channels
+            !> @kw n_channels
+            !> Number of radial channels C of the readout geometry (warped Chebyshev polynomials times
+            !> the cutoff function).
+            !> @see cross_channels
          else if (keyword == "n_channels") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%n_channels
-         !> @kw cross_channels
-         !> Number of radial channels of the cross group of a polarisability model; it cannot exceed
-         !> n_channels. Must be 0 for a dipole model.
-         !> @see n_channels
+            !> @kw cross_channels
+            !> Number of radial channels of the cross group of a polarisability model; it cannot exceed
+            !> n_channels. Must be 0 for a dipole model.
+            !> @see n_channels
          else if (keyword == "cross_channels") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%cross_channels
 !   Radial channels of the bond descriptor; only needed with site_bond blocks
-         !> @kw bond_channels
-         !> Number of radial channels of the bond descriptor. Only needed when the file has
-         !> site_bond blocks.
-         !> @see n_bond
+            !> @kw bond_channels
+            !> Number of radial channels of the bond descriptor. Only needed when the file has
+            !> site_bond blocks.
+            !> @see n_bond
          else if (keyword == "bond_channels") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%bond_channels
-         !> @kw bond_l_max
-         !> Legendre order of the bond descriptor. Only needed when the file has site_bond blocks;
-         !> it must be the order this build implements (bond_lmax in types.f90).
-         !> @see bond_channels, n_bond
+            !> @kw bond_l_max
+            !> Legendre order of the bond descriptor. Only needed when the file has site_bond blocks;
+            !> it must be the order this build implements (bond_lmax in types.f90).
+            !> @see bond_channels, n_bond
          else if (keyword == "bond_l_max") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, bond_l_max
 !   Which site models the file holds. All four flags are required: the blocks of
 !   the models in use follow in this fixed order, soap_turbo (one per central
 !   species), site_2b, site_3b (the same), then site_bond (one per bond type).
-         !> @kw use_soap
-         !> Whether the model has a SOAP site model: one soap_turbo block per central species,
-         !> right after the tensor_readout block. Required, as are use_2b, use_3b and use_bond.
-         !> @see use_bond
+            !> @kw use_soap
+            !> Whether the model has a SOAP site model: one soap_turbo block per central species,
+            !> right after the tensor_readout block. Required, as are use_2b, use_3b and use_bond.
+            !> @see use_bond
          else if (keyword == "use_soap") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%use_soap
             n_flags = n_flags + 1
-         !> @kw use_2b
-         !> Whether the model has a two-body (radial distribution) site model. Not implemented:
-         !> a model with use_2b = .true. is refused.
+            !> @kw use_2b
+            !> Whether the model has a two-body (radial distribution) site model. Not implemented:
+            !> a model with use_2b = .true. is refused.
          else if (keyword == "use_2b") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, use_2b
             n_flags = n_flags + 1
-         !> @kw use_3b
-         !> Whether the model has a three-body (angular power spectrum) site model. Not
-         !> implemented: a model with use_3b = .true. is refused.
+            !> @kw use_3b
+            !> Whether the model has a three-body (angular power spectrum) site model. Not
+            !> implemented: a model with use_3b = .true. is refused.
          else if (keyword == "use_3b") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, use_3b
             n_flags = n_flags + 1
-         !> @kw use_bond
-         !> Whether the model has the two-ended bond site model: one site_bond block per bond type,
-         !> in bond_type order, after the soap_turbo blocks. Needs bond_channels and bond_l_max.
-         !> @see bond_channels, bond_l_max
+            !> @kw use_bond
+            !> Whether the model has the two-ended bond site model: one site_bond block per bond type,
+            !> in bond_type order, after the soap_turbo blocks. Needs bond_channels and bond_l_max.
+            !> @see bond_channels, bond_l_max
          else if (keyword == "use_bond") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%use_bond
             n_flags = n_flags + 1
 !   The remaining keywords are hard-coded choices: parsed only to refuse
 !   a model that was fitted with something else.
-         !> @kw species
-         !> The species the model was fitted with, in the fit's order. They must match the species of
-         !> the input file, in the same order; a model with a different list is refused.
+            !> @kw species
+            !> The species the model was fitted with, in the fit's order. They must match the species of
+            !> the input file, in the same order; a model with a different list is refused.
          else if (keyword == "species") then
             backspace (unit)
             allocate (tensor_species(1:size(species_types)))
@@ -148,9 +148,9 @@ contains
                stop
             end if
             deallocate (tensor_species)
-         !> @kw radial
-         !> Radial basis the model was fitted with. Only chebyshev_warped is implemented; the keyword
-         !> is read so that a model fitted with anything else is refused.
+            !> @kw radial
+            !> Radial basis the model was fitted with. Only chebyshev_warped is implemented; the keyword
+            !> is read so that a model fitted with anything else is refused.
          else if (keyword == "radial") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_string
@@ -158,9 +158,9 @@ contains
                write (*, *) "ERROR: tensor_readout radial must be chebyshev_warped, got ", trim(tensor_string)
                stop
             end if
-         !> @kw cutoff_function
-         !> Cutoff function the model was fitted with. Only cosine2 (the squared cosine) is
-         !> implemented; the keyword is read so that a model fitted with anything else is refused.
+            !> @kw cutoff_function
+            !> Cutoff function the model was fitted with. Only cosine2 (the squared cosine) is
+            !> implemented; the keyword is read so that a model fitted with anything else is refused.
          else if (keyword == "cutoff_function") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_string
@@ -168,9 +168,9 @@ contains
                write (*, *) "ERROR: tensor_readout cutoff_function must be cosine2, got ", trim(tensor_string)
                stop
             end if
-         !> @kw species_pairs
-         !> Whether the readout channels are split by neighbour species. Only the split form is
-         !> implemented; off is refused.
+            !> @kw species_pairs
+            !> Whether the readout channels are split by neighbour species. Only the split form is
+            !> implemented; off is refused.
          else if (keyword == "species_pairs") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_string
@@ -178,8 +178,8 @@ contains
                write (*, *) "ERROR: tensor_readout species_pairs = off is not implemented"
                stop
             end if
-         !> @kw unit_vector
-         !> Whether the readout uses unit bond vectors. Only true is implemented; false is refused.
+            !> @kw unit_vector
+            !> Whether the readout uses unit bond vectors. Only true is implemented; false is refused.
          else if (keyword == "unit_vector") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_logical
@@ -273,51 +273,51 @@ contains
          if (keyword == "bond_type") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, bond_type
-         !> @kw rcut
-         !> Bond cutoff radius: every neighbour closer than this is a bond. All site_bond blocks of a
-         !> file must use the same value.
-         !> @units A
+            !> @kw rcut
+            !> Bond cutoff radius: every neighbour closer than this is a bond. All site_bond blocks of a
+            !> file must use the same value.
+            !> @units A
          else if (keyword == "rcut") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%rcut
-         !> @kw n_bond
-         !> Length of the bond descriptor, bond_channels**2 * n_species * (bond_l_max + 1). It is
-         !> checked against bond_channels and bond_l_max, and tells the reader where each column of desc_sparse splits into the bond
-         !> descriptor and the two SOAP vectors.
-         !> @see bond_channels
+            !> @kw n_bond
+            !> Length of the bond descriptor, bond_channels**2 * n_species * (bond_l_max + 1). It is
+            !> checked against bond_channels and bond_l_max, and tells the reader where each column of
+            !> desc_sparse splits into the bond descriptor and the two SOAP vectors.
+            !> @see bond_channels
          else if (keyword == "n_bond") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, n_bond
-         !> @kw zeta
-         !> Exponent the product of the three kernels (bond descriptor and the SOAP vectors of both end
-         !> atoms) is raised to. Rounded to the nearest integer.
+            !> @kw zeta
+            !> Exponent the product of the three kernels (bond descriptor and the SOAP vectors of both end
+            !> atoms) is raised to. Rounded to the nearest integer.
          else if (keyword == "zeta") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%zeta
-         !> @kw delta
-         !> Scale of this block's kernel; the bond scalars are multiplied by its square.
+            !> @kw delta
+            !> Scale of this block's kernel; the bond scalars are multiplied by its square.
          else if (keyword == "delta") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%delta
-         !> @kw n_columns
-         !> Number of weight columns of this block: 1 for a dipole model, 2 for a polarisability
-         !> model.
-         !> @see alphas_sparse
+            !> @kw n_columns
+            !> Number of weight columns of this block: 1 for a dipole model, 2 for a polarisability
+            !> model.
+            !> @see alphas_sparse
          else if (keyword == "n_columns") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%n_columns
-         !> @kw desc_sparse
-         !> File holding the sparse bonds, one value per line and one sparse bond after another: the
-         !> bond descriptor (n_bond values), then the SOAP vector of the centre atom, then that of the
-         !> neighbour.
-         !> @see n_bond
+            !> @kw desc_sparse
+            !> File holding the sparse bonds, one value per line and one sparse bond after another: the
+            !> bond descriptor (n_bond values), then the SOAP vector of the centre atom, then that of the
+            !> neighbour.
+            !> @see n_bond
          else if (keyword == "desc_sparse") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, bond_file_desc
-         !> @kw alphas_sparse
-         !> File holding the weights, one line of n_columns values per sparse bond. Its line count
-         !> sets the number of sparse bonds.
-         !> @see n_columns
+            !> @kw alphas_sparse
+            !> File holding the weights, one line of n_columns values per sparse bond. Its line count
+            !> sets the number of sparse bonds.
+            !> @see n_columns
          else if (keyword == "alphas_sparse") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, bond_file_alphas
