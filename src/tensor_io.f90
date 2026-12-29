@@ -8,7 +8,6 @@
 module tensor_io
 
    use types, only: tensor_readout, model_energy, model_dipole, model_polarisability, bond_lmax
-   use tensor_methods, only: get_readout_sizes
    use error, only: turbogap_abort
 
    implicit none
@@ -17,6 +16,7 @@ module tensor_io
    public :: read_tensor_readout_block
    public :: read_site_bond_block
    public :: read_tensor_alphas_and_descriptors
+   public :: get_readout_sizes
 
 contains
 
@@ -432,6 +432,44 @@ contains
          end do
       end do
       close (unit_number)
+
+   end subroutine
+!**************************************************************************
+
+!**************************************************************************
+! 1. Sizes of the readout, derived from what the .gap file said.
+!
+!    Called once when the model is loaded and once per MPI rank, so that every
+!    array extent in the code comes from this one place. Kept here, beside the
+!    reader that fills the fields it reads.
+!
+!    Set:  readout%n_dim      D   3 for a dipole, 6 for a polarisability
+!          readout%n_cross    K1  cross_channels * n_species
+!          readout%n_columns  K   dipole: C*T    polarisability: 2*C*T + K1*(K1+1)/2
+!    From: readout%model_type (compare with model_dipole / model_polarisability),
+!          readout%n_channels (C), readout%cross_channels (C_x), n_species (T)
+   subroutine get_readout_sizes(readout, n_species)
+
+      implicit none
+
+!   Input variables
+      integer, intent(in) :: n_species
+!   In/out variables (inout, not out: the fields read from the file must survive)
+      type(tensor_readout), intent(inout) :: readout
+!   Internal variables
+
+!   YOUR CODE
+      select case (readout%model_type)
+      case (model_dipole)
+         readout%n_dim = 3
+         readout%n_cross = 0
+         readout%n_columns = readout%n_channels*n_species
+      case (model_polarisability)
+         readout%n_dim = 6
+         readout%n_cross = readout%cross_channels*n_species
+         readout%n_columns = 2*readout%n_channels*n_species + readout%n_cross*(readout%n_cross + 1)/2
+      end select
+!   END YOUR CODE
 
    end subroutine
 !**************************************************************************

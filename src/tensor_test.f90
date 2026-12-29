@@ -11,6 +11,8 @@ program tensor_test
 
    use types
    use tensor_methods
+   use tensor_io, only: get_readout_sizes
+   use turbogap_tensor, only: add_bond_blocks
 
    implicit none
 
@@ -73,7 +75,8 @@ program tensor_test
    call get_readout_sizes(readout, 2)
    if (readout%n_dim == 3 .and. readout%n_columns == 4) then
       allocate (v(1:3, 1:4, 1:1))
-      call get_readout_geometry(n_neigh, rjs, xyz, neighbor_species, 2, readout, v)
+      call get_readout_geometry(n_neigh, rjs, xyz, neighbor_species, 2, readout%model_type, readout%rcut, &
+                                readout%n_channels, readout%cross_channels, v)
       call check_real("4. dipole geometry, column 1 (empty)", v(:, 1, 1), [0.d0, 0.d0, 0.d0])
       call check_real("4. dipole geometry, column 2", v(:, 2, 1), [0.25d0, 0.d0, 0.d0])
       call check_real("4. dipole geometry, column 3 (empty)", v(:, 3, 1), [0.d0, 0.d0, 0.d0])
@@ -91,7 +94,8 @@ program tensor_test
    call get_readout_sizes(readout, 2)
    if (readout%n_dim == 6 .and. readout%n_columns == 11) then
       allocate (v(1:6, 1:11, 1:1))
-      call get_readout_geometry(n_neigh, rjs, xyz, neighbor_species, 2, readout, v)
+      call get_readout_geometry(n_neigh, rjs, xyz, neighbor_species, 2, readout%model_type, readout%rcut, &
+                                readout%n_channels, readout%cross_channels, v)
 !   isotropic group: R * (1,1,1,0,0,0)
       expected = [1.d0, 1.d0, 1.d0, 0.d0, 0.d0, 0.d0]
       call check_real("4. pol geometry, isotropic n=1 (column 2)", v(:, 2, 1), 0.25d0*expected)

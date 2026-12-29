@@ -4,7 +4,9 @@
 ! program calls tensor_setup once and evaluate_tensor once per frame, and
 ! evaluate (turbogap_evaluate.f90) is never entered. This module holds only the
 ! plumbing: what is sent between MPI ranks, the loop over soap_turbo blocks and
-! chunks of atoms, and the output. The maths is in tensor_methods.f90.
+! chunks of atoms, the two routines that run one kind of block (get_tensor_soap,
+! add_bond_blocks), and the output. The kernels they call are in
+! tensor_methods.f90; the .gap reading is in tensor_io.f90.
 !
 ! Not supported, and refused in tensor_setup: MD and MC, domain decomposition
 ! (dd_type other than none), the GPU build, and a model file that also holds a
@@ -12,7 +14,7 @@
 module turbogap_tensor
 
    use kinds, only: dp
-   use types, only: input_parameters, tensor_readout, model_energy, model_polarisability
+   use types, only: input_parameters, tensor_readout, soap_turbo, model_energy, model_polarisability, bond_lmax
    use turbogap_comm, only: comm_t, comm_bcast, comm_sum_all
    use turbogap_structure, only: state_t
    use turbogap_domain, only: domain_t, neighbors_t
@@ -23,13 +25,28 @@ module turbogap_tensor
    use md, only: wrap_pbc
    use xyz_module, only: write_extxyz
    use error, only: turbogap_abort
-   use tensor_methods, only: get_readout_sizes, get_readout_geometry, get_tensor_soap, add_bond_blocks
+   use tensor_io, only: get_readout_sizes
+   use tensor_methods, only: get_readout_geometry, get_site_scalars, contract_readout, get_bond_descriptors, &
+                             get_bond_geometry, get_soap_kernels, get_bond_scalars
+#ifndef _GPU
+   use soap_turbo_desc, only: get_soap, assign_species_multiplicity
+#endif
 
    implicit none
 
    private
    public :: tensor_setup
    public :: evaluate_tensor
+!  Public for tensor_test.f90 only; evaluate_tensor is the caller
+   public :: add_bond_blocks
+
+! SOAP kernels of one site_bond block, computed once per frame by routine 11
+! (through routine 10a) and looked up for every bond:
+!   Ki(m, column) = q_i . Qi_m   for this rank's atoms of the block's central species
+!   Kj(m, column) = q_j . Qj_m   for the bond-end atoms of the block's neighbour species
+   type bond_kernels
+      real*8, allocatable :: Ki(:, :), Kj(:, :)
+   end type bond_kernels
 
 contains
 
@@ -218,7 +235,8 @@ contains
          if (has_atoms) then
             call get_readout_geometry(nl%n_neigh(dom%i_beg:dom%i_end), nl%rjs(dom%j_beg:dom%j_end), &
                                       nl%xyz(1:3, dom%j_beg:dom%j_end), nl%neighbor_species(dom%j_beg:dom%j_end), &
-                                      model%n_species, readout, v)
+                                      model%n_species, readout%model_type, readout%rcut, readout%n_channels, &
+                                      readout%cross_channels, v)
          end if
 
 !        Left unallocated for a model without site_bond blocks
@@ -320,5 +338,345 @@ contains
       end subroutine write_frame
 
    end subroutine evaluate_tensor
+
+!**************************************************************************
+! 11. Add the site_bond blocks to the frame total. Called by evaluate_tensor
+!     once per frame and MPI rank, after every soap_turbo block has run.
+!
+!     The neighbour arrays are this rank's slices, exactly as in routine 4:
+!       n_neigh(i)            entries of atom i, the first being the atom itself
+!       neighbors_list(k)     atom id of entry k in the SUPERCELL. The atom of
+!                             the unit cell it is an image of is
+!                               modulo(neighbors_list(k) - 1, n_total_sites) + 1
+!       rjs(k), xyz(1:3, k)   distance and vector of entry k
+!       neighbor_species(k)   species of entry k; for an atom's first entry this
+!                             is the species of the atom itself
+!     soap_store(1:n_soap, 1:n_total_sites)   SOAP vector of every atom of the
+!                             unit cell, column = atom id (filled by the main program)
+!     readout%bond(1:readout%n_bond_blocks)   the blocks (type bond_site_model,
+!                             types.f90). All blocks share one rcut.
+!     tensor(1:D)             the running frame total: ADD to it
+!
+!     Two parts.
+!
+!     PART 1, once per frame: the SOAP kernels of every atom that will be needed.
+!       - go through the neighbour list once and note (a) the atom id and species
+!         of each centre atom, (b) the species of every atom that is the far end
+!         of a bond
+!       - give each of those atoms a column number, counted within its species
+!       - for each block: one call of routine 10a with Qi for the centres of the
+!         block's central species, one with Qj for the bond ends of the block's
+!         neighbour species
+!
+!     PART 2, for each atom i of the slice:
+!       - its bonds and their descriptors: routine 8, once per atom, on the
+!         atom's own part of the arrays
+!       - for each block whose central_species is the species of atom i:
+!           . keep the bonds whose neighbour has the block's neighbor_species
+!           . collect their descriptors and, from part 1, the kernel column of
+!             each neighbour; the centre's kernel is the column of atom i itself
+!           . their scalars: routine 10, with the block's Qb, alphas, delta, zeta
+!           . for each kept bond: its geometry g(1:D, 1:K_b) from routine 9,
+!             then  tensor = tensor + sum_k g(:, k) * t(k, bond)
+!     K_b = D/3 (1 for a dipole, 2 for a polarisability); D = readout%n_dim.
+!     The bond descriptor has C**2 * n_species * (bond_lmax + 1) entries, with
+!     C = readout%bond_channels: pass that to routine 8 as its n_channels.
+!
+!     Memory: part 1 holds n_sparse numbers per atom and block, about as much as
+!     soap_store itself when n_sparse is similar to the SOAP length.
+   subroutine add_bond_blocks(n_neigh, neighbors_list, rjs, xyz, neighbor_species, n_total_sites, n_species, &
+                              readout, soap_store, tensor)
+
+      implicit none
+
+!   Input variables
+      integer, intent(in) :: n_neigh(:), neighbors_list(:), neighbor_species(:), n_total_sites, n_species
+      real*8, intent(in) :: rjs(:), xyz(:, :), soap_store(:, :)
+      type(tensor_readout), intent(in) :: readout
+!   In/out variables
+      real*8, intent(inout) :: tensor(:)
+!   Internal variables
+      integer :: i, ib, m, jb, k, off, n, n_bonds, n_max, n_keep, n_local, n_sparse, n_sparse_max, atom, s
+      integer, allocatable :: bond_entry(:), keep(:)
+!   Part 1: centre(i), centre_species(i), column_i(i) for this rank's atoms;
+!   end_species(atom), column_j(atom) for every atom of the unit cell
+!   (end_species = 0: the atom is not the far end of any bond of this rank)
+      integer, allocatable :: centre(:), centre_species(:), column_i(:), end_species(:), column_j(:), n_of_species(:)
+      type(bond_kernels), allocatable :: kernels(:)
+      real*8, allocatable :: b(:, :), b_keep(:, :), kernel_j_keep(:, :), t(:, :)
+      real*8 :: g(1:readout%n_dim, 1:readout%n_dim/3), rcut
+
+!   YOUR CODE
+      if (readout%n_bond_blocks == 0) return
+      n_local = size(n_neigh)
+      rcut = readout%bond(1)%rcut
+
+!   PART 1 ------------------------------------------------------------------
+!   One pass over the neighbour list: who is a centre, who is a bond end
+      allocate (centre(1:n_local), centre_species(1:n_local), column_i(1:n_local))
+      allocate (end_species(1:n_total_sites), column_j(1:n_total_sites), n_of_species(1:n_species))
+      end_species = 0
+      off = 0
+      do i = 1, n_local
+         centre(i) = modulo(neighbors_list(off + 1) - 1, n_total_sites) + 1
+         centre_species(i) = neighbor_species(off + 1)
+         do k = off + 2, off + n_neigh(i)
+            if (rjs(k) < rcut) then
+               end_species(modulo(neighbors_list(k) - 1, n_total_sites) + 1) = neighbor_species(k)
+            end if
+         end do
+         off = off + n_neigh(i)
+      end do
+!   Column numbers, counted separately for each species: the kernels of a
+!   block only hold the atoms of the block's species
+      n_of_species = 0
+      do i = 1, n_local
+         s = centre_species(i)
+         n_of_species(s) = n_of_species(s) + 1
+         column_i(i) = n_of_species(s)
+      end do
+      n_of_species = 0
+      column_j = 0
+      do atom = 1, n_total_sites
+         s = end_species(atom)
+         if (s == 0) cycle
+         n_of_species(s) = n_of_species(s) + 1
+         column_j(atom) = n_of_species(s)
+      end do
+!   The kernels. pack keeps the order of the lists, so the columns come out in
+!   the order they were numbered above.
+      allocate (kernels(1:readout%n_bond_blocks))
+      n_sparse_max = 0
+      do ib = 1, readout%n_bond_blocks
+         associate (blk => readout%bond(ib))
+            call get_soap_kernels(soap_store, pack(centre, centre_species == blk%central_species), blk%Qi, kernels(ib)%Ki)
+            call get_soap_kernels(soap_store, pack([(atom, atom=1, n_total_sites)], end_species == blk%neighbor_species), &
+                                  blk%Qj, kernels(ib)%Kj)
+            n_sparse_max = max(n_sparse_max, size(blk%Qb, 2))
+         end associate
+      end do
+
+!   PART 2 ------------------------------------------------------------------
+!   Sized once for the atom with the most neighbours, instead of once per atom
+      n_max = maxval(n_neigh)
+      allocate (bond_entry(1:n_max), keep(1:n_max))
+      allocate (b(1:readout%bond_channels**2*n_species*(bond_lmax + 1), 1:n_max))
+      allocate (b_keep(1:size(b, 1), 1:n_max))
+      allocate (kernel_j_keep(1:n_sparse_max, 1:n_max))
+      allocate (t(1:size(g, 2), 1:n_max))
+
+      off = 0
+      do i = 1, n_local
+         n = n_neigh(i)
+!       No block has this atom's species as its centre: its descriptors would
+!       never be used
+         if (.not. any(readout%bond(:)%central_species == centre_species(i))) then
+            off = off + n
+            cycle
+         end if
+!       Atom i owns entries off+1 .. off+n; entry off+1 is the atom itself
+         call get_bond_descriptors(rjs(off + 1:off + n), xyz(:, off + 1:off + n), neighbor_species(off + 1:off + n), n_species, &
+                                   rcut, readout%bond_channels, n_bonds, bond_entry, b)
+         do ib = 1, readout%n_bond_blocks
+            associate (blk => readout%bond(ib))
+               if (blk%central_species /= centre_species(i)) cycle
+               n_sparse = size(blk%Qb, 2)
+!           Keep the bonds that end on the block's neighbour species: keep(m) is
+!           the list entry of the m-th kept bond. Its descriptor and its
+!           neighbour's kernel column are copied next to each other.
+               n_keep = 0
+               do jb = 1, n_bonds
+                  k = off + bond_entry(jb)
+                  if (neighbor_species(k) /= blk%neighbor_species) cycle
+                  n_keep = n_keep + 1
+                  keep(n_keep) = k
+                  b_keep(:, n_keep) = b(:, jb)
+                  atom = modulo(neighbors_list(k) - 1, n_total_sites) + 1
+                  kernel_j_keep(1:n_sparse, n_keep) = kernels(ib)%Kj(:, column_j(atom))
+               end do
+               call get_bond_scalars(b_keep(:, 1:n_keep), kernels(ib)%Ki(:, column_i(i)), &
+                                     kernel_j_keep(1:n_sparse, 1:n_keep), blk%Qb, blk%alphas, blk%delta, blk%zeta, &
+                                     t(:, 1:n_keep))
+               do m = 1, n_keep
+                  k = keep(m)
+                  call get_bond_geometry(rjs(k), xyz(:, k), blk%rcut, readout%model_type, g)
+                  tensor = tensor + matmul(g, t(:, m))
+               end do
+            end associate
+         end do
+         off = off + n
+      end do
+!   END YOUR CODE
+
+   end subroutine
+!**************************************************************************
+
+!**************************************************************************
+! 12. One soap_turbo block of a tensor model, for one chunk of this rank's
+!     atoms: the tensor counterpart of get_gap_soap (gap_interface.f90).
+!
+!     What it does, in order:
+!       - pick the atoms of the chunk that this block describes (its central
+!         species) and, for each, the neighbours inside the block's cutoff
+!       - their SOAP vectors: get_soap (soap_turbo), no derivatives
+!       - site scalars and contraction with the readout geometry: routines 5, 6
+!       - if the model has bond blocks, keep the SOAP vectors in soap_store
+!
+!     hyper                 the block (type soap_turbo, types.f90): descriptor
+!                           settings, Qs, alphas_tensor, delta, zeta
+!     n_total_sites         atoms in the unit cell
+!     n_neigh0(i)           entries of chunk atom i, the first being the atom itself
+!     neighbors_list0(k)    SUPERCELL atom id of entry k (see routine 11)
+!     rjs0, thetas0, phis0  distance and angles of entry k
+!     xyz_species(i)        element name of chunk atom i
+!     xyz_species_supercell element name of every atom of the supercell
+!     all_atoms, which_atom, indices, do_timing   passed on unchanged, as
+!                           get_gap_soap does
+!     v(1:D, 1:K, i)        readout geometry of chunk atom i (routine 4): the
+!                           caller passes its slice for this chunk
+!     tensor(1:D)           the running frame total: ADDED to
+!     soap_store(:, atom)   SOAP vector of every atom of the unit cell, filled
+!                           here for this chunk's atoms; unallocated when the
+!                           model has no bond blocks
+!
+!     The selection of atoms and pairs follows get_gap_soap line by line, so
+!     that both give get_soap the same input. What is left out is everything a
+!     tensor model does not have: derivatives, energies, local properties.
+   subroutine get_tensor_soap(hyper, n_total_sites, n_neigh0, neighbors_list0, rjs0, thetas0, phis0, &
+                              xyz_species, xyz_species_supercell, all_atoms, which_atom, indices, do_timing, &
+                              v, tensor, soap_store)
+
+      implicit none
+
+!   Input variables
+      type(soap_turbo), intent(in) :: hyper
+      integer, intent(in) :: n_total_sites, n_neigh0(:), neighbors_list0(:), which_atom, indices(1:3)
+      real*8, intent(in) :: rjs0(:), thetas0(:), phis0(:), v(:, :, :)
+      character*8, intent(in) :: xyz_species(:), xyz_species_supercell(:)
+      logical, intent(in) :: all_atoms, do_timing
+!   In/out variables
+      real*8, intent(inout) :: tensor(:)
+      real*8, allocatable, intent(inout) :: soap_store(:, :)
+#ifndef _GPU
+!   Internal variables
+!   site(i), atom(i): position in the chunk and unit-cell atom id of the i-th
+!   atom that this block describes
+      integer, allocatable :: site(:), atom(:), n_neigh(:), species(:, :), species_multiplicity(:)
+      integer, allocatable :: species0(:, :), species_multiplicity0(:), species_multiplicity_supercell(:)
+      logical, allocatable :: mask(:, :), mask0(:, :)
+      real*8, allocatable :: rjs(:), thetas(:), phis(:), soap(:, :), soap_cart_der(:, :, :)
+      real*8, allocatable :: site_scalars(:, :), v_sites(:, :, :)
+      real*8 :: rcut_max
+      integer :: n_sites0, n_sites, n_atom_pairs, n_species, max_species_multiplicity
+      integer :: i, j, k, i2, j2, k2
+      logical :: wanted
+
+      n_sites0 = size(n_neigh0)
+      n_species = hyper%n_species
+
+!   A species can be listed more than once in a block; get_soap needs to know
+      max_species_multiplicity = 0
+      do i = 1, n_species
+         k = 1
+         do j = i + 1, n_species
+            if (hyper%species_types(i) == hyper%species_types(j)) k = k + 1
+         end do
+         max_species_multiplicity = max(max_species_multiplicity, k)
+      end do
+      call assign_species_multiplicity(max_species_multiplicity, hyper%species_types, xyz_species, &
+                                       xyz_species_supercell, n_species, all_atoms, which_atom, &
+                                       indices, n_neigh0, size(rjs0), neighbors_list0, mask0, &
+                                       species0, species_multiplicity0, species_multiplicity_supercell)
+
+!   First pass: count the atoms and pairs that are kept
+      rcut_max = maxval(hyper%rcut_hard)
+      n_sites = 0
+      n_atom_pairs = 0
+      k = 0
+      do i = 1, n_sites0
+         wanted = (species0(1, i) == hyper%central_species .or. hyper%central_species == 0)
+         if (wanted) n_sites = n_sites + 1
+         do j = 1, n_neigh0(i)
+            k = k + 1
+            if (.not. wanted) cycle
+            j2 = modulo(neighbors_list0(k) - 1, n_total_sites) + 1
+            if (rjs0(k) < rcut_max .and. species_multiplicity_supercell(j2) > 0) n_atom_pairs = n_atom_pairs + 1
+         end do
+      end do
+!   A chunk with no atom of this block's species: nothing to add
+      if (n_sites == 0) return
+
+!   Second pass: copy them out
+      allocate (site(1:n_sites), atom(1:n_sites), n_neigh(1:n_sites), species_multiplicity(1:n_sites))
+      allocate (species(1:max_species_multiplicity, 1:n_sites))
+      allocate (rjs(1:n_atom_pairs), thetas(1:n_atom_pairs), phis(1:n_atom_pairs))
+      allocate (mask(1:n_atom_pairs, 1:n_species))
+      k = 0
+      k2 = 0
+      i2 = 0
+      do i = 1, n_sites0
+         wanted = (species0(1, i) == hyper%central_species .or. hyper%central_species == 0)
+         if (.not. wanted) then
+            k = k + n_neigh0(i)
+            cycle
+         end if
+         i2 = i2 + 1
+         site(i2) = i
+!       The first entry of an atom's list is the atom itself
+         atom(i2) = modulo(neighbors_list0(k + 1) - 1, n_total_sites) + 1
+         species_multiplicity(i2) = species_multiplicity0(i)
+         species(:, i2) = species0(:, i)
+         n_neigh(i2) = 0
+         do j = 1, n_neigh0(i)
+            k = k + 1
+            j2 = modulo(neighbors_list0(k) - 1, n_total_sites) + 1
+            if (rjs0(k) < rcut_max .and. species_multiplicity_supercell(j2) > 0) then
+               k2 = k2 + 1
+               n_neigh(i2) = n_neigh(i2) + 1
+               rjs(k2) = rjs0(k)
+               thetas(k2) = thetas0(k)
+               phis(k2) = phis0(k)
+               mask(k2, :) = mask0(k, :)
+            end if
+         end do
+      end do
+
+!   SOAP vectors, one column per kept atom. No derivatives: soap_cart_der is
+!   only there because get_soap's argument list asks for it.
+      allocate (soap(1:hyper%dim, 1:n_sites))
+      soap = 0.d0
+      allocate (soap_cart_der(1:3, 1:1, 1:1))
+      call get_soap(n_sites, n_neigh, n_species, species, species_multiplicity, n_atom_pairs, mask, rjs, &
+                    thetas, phis, hyper%alpha_max, hyper%l_max, hyper%rcut_hard, hyper%rcut_soft, hyper%nf, &
+                    hyper%global_scaling, hyper%atom_sigma_r, hyper%atom_sigma_r_scaling, hyper%atom_sigma_t, &
+                    hyper%atom_sigma_t_scaling, hyper%amplitude_scaling, hyper%radial_enhancement, &
+                    hyper%central_weight, hyper%basis, hyper%scaling_mode, do_timing, .false., &
+                    hyper%compress_soap, hyper%compress_P_nonzero, hyper%compress_P_i, hyper%compress_P_j, &
+                    hyper%compress_P_el, soap, soap_cart_der)
+
+!   Readout: the same atoms, in the same order, for both arrays
+      allocate (site_scalars(1:n_sites, 1:size(hyper%alphas_tensor, 1)))
+      allocate (v_sites(1:size(v, 1), 1:size(v, 2), 1:n_sites))
+      do i = 1, n_sites
+         v_sites(:, :, i) = v(:, :, site(i))
+      end do
+      call get_site_scalars(soap, hyper%Qs, hyper%alphas_tensor, hyper%delta, hyper%zeta, site_scalars)
+      call contract_readout(site_scalars, v_sites, tensor)
+
+!   Bond model: the bond blocks run after all soap_turbo blocks and need the
+!   SOAP vectors of both end atoms of a bond
+      if (allocated(soap_store)) then
+         do i = 1, n_sites
+            soap_store(:, atom(i)) = soap(:, i)
+         end do
+      end if
+#else
+      write (*, *) "ERROR: tensor (dipole/polarisability) models are not available in the GPU build; ", &
+         "run them with the CPU build (bin/turbogap)"
+      call turbogap_abort()
+#endif
+
+   end subroutine
+!**************************************************************************
 
 end module turbogap_tensor
