@@ -240,7 +240,7 @@ footer {
 <header class="masthead">
 <p class="eyebrow">TurboGAP &middot; keyword reference</p>
 <h1>Keywords</h1>
-<p class="lede">383 keywords across the input file and the potential (.gap) file. Types and defaults are read out of <code>src/types.f90</code>, and the rest out of the branch in <code>src/read_files.f90</code> that parses the keyword, so nothing here is transcribed by hand.</p>
+<p class="lede">388 keywords across the input file and the potential (.gap) file. Types and defaults are read out of <code>src/types.f90</code>, and the rest out of the branch in <code>src/read_files.f90</code> that parses the keyword, so nothing here is transcribed by hand.</p>
 </header>
 <nav class="rail" aria-label="Groups">
 <p class="railhead">the input file</p>
@@ -261,7 +261,7 @@ footer {
 <a href="#distance-2b"><span>distance_2b</span><span class="n">7</span></a>
 <a href="#angle-3b"><span>angle_3b</span><span class="n">9</span></a>
 <a href="#core-pot"><span>core_pot</span><span class="n">3</span></a>
-<a href="#tensor-readout"><span>tensor_readout</span><span class="n">10</span></a>
+<a href="#tensor-readout"><span>tensor_readout</span><span class="n">15</span></a>
 <a href="#site-bond"><span>site_bond</span><span class="n">8</span></a>
 </nav>
 <main>
@@ -3600,6 +3600,14 @@ footer {
 <td class="de">Number of radial channels of the bond descriptor. Only needed when the file has site_bond blocks.</td>
 <td class="dp"><span class="dep">see <code>n_bond</code></span></td>
 </tr>
+<tr data-h="bond_l_max legendre order of the bond descriptor. only needed when the file has site_bond blocks; it must be the order this build implements (bond_lmax in types.f90)." data-m="">
+<td class="kw"><code>bond_l_max</code></td>
+<td class="ty"></td>
+<td class="df"></td>
+<td class="un"></td>
+<td class="de">Legendre order of the bond descriptor. Only needed when the file has site_bond blocks; it must be the order this build implements (bond_lmax in types.f90).</td>
+<td class="dp"><span class="dep">see <code>bond_channels</code></span><span class="dep">see <code>n_bond</code></span></td>
+</tr>
 <tr data-h="cross_channels number of radial channels of the cross group of a polarisability model; it cannot exceed n_channels. must be 0 for a dipole model." data-m="">
 <td class="kw"><code>cross_channels</code></td>
 <td class="ty"></td>
@@ -3672,6 +3680,38 @@ footer {
 <td class="de">Whether the readout uses unit bond vectors. Only true is implemented; false is refused.</td>
 <td class="dp"></td>
 </tr>
+<tr data-h="use_2b whether the model has a two-body (radial distribution) site model. not implemented: a model with use_2b = .true. is refused." data-m="">
+<td class="kw"><code>use_2b</code></td>
+<td class="ty"></td>
+<td class="df"></td>
+<td class="un"></td>
+<td class="de">Whether the model has a two-body (radial distribution) site model. Not implemented: a model with use_2b = .true. is refused.</td>
+<td class="dp"></td>
+</tr>
+<tr data-h="use_3b whether the model has a three-body (angular power spectrum) site model. not implemented: a model with use_3b = .true. is refused." data-m="">
+<td class="kw"><code>use_3b</code></td>
+<td class="ty"></td>
+<td class="df"></td>
+<td class="un"></td>
+<td class="de">Whether the model has a three-body (angular power spectrum) site model. Not implemented: a model with use_3b = .true. is refused.</td>
+<td class="dp"></td>
+</tr>
+<tr data-h="use_bond whether the model has the two-ended bond site model: one site_bond block per bond type, in bond_type order, after the soap_turbo blocks. needs bond_channels and bond_l_max." data-m="">
+<td class="kw"><code>use_bond</code></td>
+<td class="ty"></td>
+<td class="df"></td>
+<td class="un"></td>
+<td class="de">Whether the model has the two-ended bond site model: one site_bond block per bond type, in bond_type order, after the soap_turbo blocks. Needs bond_channels and bond_l_max.</td>
+<td class="dp"><span class="dep">see <code>bond_channels</code></span><span class="dep">see <code>bond_l_max</code></span></td>
+</tr>
+<tr data-h="use_soap whether the model has a soap site model: one soap_turbo block per central species, right after the tensor_readout block. required, as are use_2b, use_3b and use_bond." data-m="">
+<td class="kw"><code>use_soap</code></td>
+<td class="ty"></td>
+<td class="df"></td>
+<td class="un"></td>
+<td class="de">Whether the model has a SOAP site model: one soap_turbo block per central species, right after the tensor_readout block. Required, as are use_2b, use_3b and use_bond.</td>
+<td class="dp"><span class="dep">see <code>use_bond</code></span></td>
+</tr>
 </tbody></table></div></section>
 <section id="site-bond">
 <h2>site_bond</h2>
@@ -3709,12 +3749,12 @@ footer {
 <td class="de">File holding the sparse bonds, one value per line and one sparse bond after another: the bond descriptor (n_bond values), then the SOAP vector of the centre atom, then that of the neighbour.</td>
 <td class="dp"><span class="dep">see <code>n_bond</code></span></td>
 </tr>
-<tr data-h="n_bond length of the bond descriptor, bond_channels**2 * n_species * 3. it is checked against bond_channels, and tells the reader where each column of desc_sparse splits into the bond descriptor and the two soap vectors." data-m="">
+<tr data-h="n_bond length of the bond descriptor, bond_channels**2 * n_species * (bond_l_max + 1). it is checked against bond_channels and bond_l_max, and tells the reader where each column of desc_sparse splits into the bond descriptor and the two soap vectors." data-m="">
 <td class="kw"><code>n_bond</code></td>
 <td class="ty"></td>
 <td class="df"></td>
 <td class="un"></td>
-<td class="de">Length of the bond descriptor, bond_channels**2 * n_species * 3. It is checked against bond_channels, and tells the reader where each column of desc_sparse splits into the bond descriptor and the two SOAP vectors.</td>
+<td class="de">Length of the bond descriptor, bond_channels**2 * n_species * (bond_l_max + 1). It is checked against bond_channels and bond_l_max, and tells the reader where each column of desc_sparse splits into the bond descriptor and the two SOAP vectors.</td>
 <td class="dp"><span class="dep">see <code>bond_channels</code></span></td>
 </tr>
 <tr data-h="n_columns number of weight columns of this block: 1 for a dipole model, 2 for a polarisability model." data-m="">

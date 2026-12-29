@@ -47,7 +47,7 @@ module read_files
 #endif
    use xyz_module
    use md
-   use tensor_methods
+   use tensor_io, only: read_tensor_readout_block, read_site_bond_block, read_tensor_alphas_and_descriptors
 
 !  Constant lists of what the code implements. Module parameters rather than
 !  locals rebuilt on every call, so the keyword-family subroutines can validate
@@ -886,71 +886,6 @@ contains
    end subroutine
 !**************************************************************************
 
-!**************************************************************************
-! STAGED (tensor readout): sibling of read_alphas_and_descriptors for a tensor
-! block. Same descriptor file; the alphas file has n_cols values per sparse point.
-   subroutine read_tensor_alphas_and_descriptors(file_desc, file_alphas, n_cols, n_sparse, alphas, Qs)
-
-      implicit none
-
-!   Input variables
-      character*1024, intent(in) :: file_desc, file_alphas
-      integer, intent(in) :: n_cols
-
-!   Output variables
-      real*8, allocatable, intent(out) :: alphas(:, :), Qs(:, :)
-      integer, intent(out) :: n_sparse
-
-!   Internal variables
-      integer :: i, j, iostatus, dim, unit_number
-
-!   One line per sparse point, so counting lines gives n_sparse
-      open (newunit=unit_number, file=file_alphas, status="old")
-      iostatus = 0
-      n_sparse = -1
-      do while (iostatus == 0)
-         read (unit_number, *, iostat=iostatus)
-         n_sparse = n_sparse + 1
-      end do
-      close (unit_number)
-
-!   One value per line, so the line count is dim*n_sparse
-      open (newunit=unit_number, file=file_desc, status="old")
-      iostatus = 0
-      i = -1
-      do while (iostatus == 0)
-         read (unit_number, *, iostat=iostatus)
-         i = i + 1
-      end do
-      close (unit_number)
-      if (n_sparse < 1 .or. mod(i, max(n_sparse, 1)) /= 0) then
-         write (*, *) "ERROR: bad tensor descriptor/alphas files, line counts do not match: ", trim(file_desc)
-         stop
-      end if
-      dim = i/n_sparse
-
-!   alphas(1:n_cols, i): each file line is one COLUMN, so the Python [M, K] rows read straight in
-      allocate (alphas(1:n_cols, 1:n_sparse))
-      allocate (Qs(1:dim, 1:n_sparse))
-      open (newunit=unit_number, file=file_alphas, status="old")
-      do i = 1, n_sparse
-         read (unit_number, *, iostat=iostatus) alphas(1:n_cols, i)
-         if (iostatus /= 0) then
-            write (*, *) "ERROR: could not read", n_cols, "alphas from line", i, "of ", trim(file_alphas)
-            stop
-         end if
-      end do
-      close (unit_number)
-      open (newunit=unit_number, file=file_desc, status="old")
-      do i = 1, n_sparse
-         do j = 1, dim
-            read (unit_number, *) Qs(j, i)
-         end do
-      end do
-      close (unit_number)
-
-   end subroutine
-!**************************************************************************
 
 !**************************************************************************
 ! This reads the input file
@@ -5870,13 +5805,8 @@ contains
       character(len=*), intent(in) :: file_gap
 !   STAGED (tensor readout): intent(out) resets it to the type's defaults (energy model)
       type(tensor_readout), intent(out) :: readout
-      character*64 :: tensor_string
-      character*8, allocatable :: tensor_species(:)
-      logical :: tensor_logical
 !   STAGED (bond model)
-      integer :: n_site_bond, bond_type, n_bond
-      character*1024 :: bond_file_desc, bond_file_alphas
-      real*8, allocatable :: bond_Qs(:, :)
+      integer :: n_site_bond
 
 !   Output variables
       real(dp), intent(out) :: rcut_max
@@ -6510,7 +6440,6 @@ contains
                   if (soap_turbo_hypers(n_soap_turbo)%n_columns /= readout%n_columns) then
                      write (*, *) "ERROR: soap_turbo block n_columns =", soap_turbo_hypers(n_soap_turbo)%n_columns, &
                         "but the tensor_readout block gives K =", readout%n_columns
-                     write (*, *) "       (K = 0 means get_readout_sizes in tensor_methods.f90 is not written yet)"
                      stop
                   end if
 !           The local-property files are not read for a tensor block, so the
@@ -6705,247 +6634,10 @@ contains
 !       STAGED (tensor readout): the block that makes this .gap a dipole/polarisability
 !       model. It must come before the soap_turbo blocks (they need K when they load).
             else if (keyword == "tensor_readout") then
-               iostatus = 0
-               do while (keyword /= "gap_end" .and. iostatus == 0)
-                  read (10, *, iostat=iostatus) keyword
-                  !> @kw target
-                  !> What the model predicts: dipole (3 numbers per frame) or polarisability (6 numbers, in
-                  !> the order xx yy zz xy yz zx). The tensor_readout block must come before the soap_turbo
-                  !> blocks of the file.
-                  !> @see n_channels
-                  if (keyword == "target") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, tensor_string
-                     if (tensor_string == "dipole" .or. tensor_string == "1") then
-                        readout%model_type = model_dipole
-                     else if (tensor_string == "polarisability" .or. tensor_string == "polarizability" .or. &
-                              tensor_string == "pol" .or. tensor_string == "2") then
-                        readout%model_type = model_polarisability
-                     else
-                        write (*, *) "ERROR: tensor_readout target must be dipole or polarisability, got ", trim(tensor_string)
-                        stop
-                     end if
-                  !> @kw rcut
-                  !> Cutoff radius of the readout geometry: neighbours closer than this contribute to an atom's
-                  !> readout. It can differ from the SOAP cutoff.
-                  !> @units A
-                  else if (keyword == "rcut") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, readout%rcut
-                  !> @kw n_channels
-                  !> Number of radial channels C of the readout geometry (warped Chebyshev polynomials times
-                  !> the cutoff function).
-                  !> @see cross_channels
-                  else if (keyword == "n_channels") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, readout%n_channels
-                  !> @kw cross_channels
-                  !> Number of radial channels of the cross group of a polarisability model; it cannot exceed
-                  !> n_channels. Must be 0 for a dipole model.
-                  !> @see n_channels
-                  else if (keyword == "cross_channels") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, readout%cross_channels
-!             STAGED (bond model): radial channels of the bond descriptor, read
-!             the same way as cross_channels; only needed with site_bond blocks
-                  !> @kw bond_channels
-                  !> Number of radial channels of the bond descriptor. Only needed when the file has
-                  !> site_bond blocks.
-                  !> @see n_bond
-                  else if (keyword == "bond_channels") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, readout%bond_channels
-!             The remaining keywords are hard-coded choices: parsed only to refuse
-!             a model that was fitted with something else.
-                  !> @kw species
-                  !> The species the model was fitted with, in the fit's order. They must match the species of
-                  !> the input file, in the same order; a model with a different list is refused.
-                  else if (keyword == "species") then
-                     backspace (10)
-                     allocate (tensor_species(1:size(params%species_types)))
-                     read (10, *, iostat=iostatus) cjunk, cjunk, tensor_species
-                     if (iostatus /= 0 .or. any(tensor_species /= params%species_types)) then
-                        write (*, *) "ERROR: tensor_readout species must match the input file species, in the same order"
-                        stop
-                     end if
-                     deallocate (tensor_species)
-                  !> @kw radial
-                  !> Radial basis the model was fitted with. Only chebyshev_warped is implemented; the keyword
-                  !> is read so that a model fitted with anything else is refused.
-                  else if (keyword == "radial") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, tensor_string
-                     if (tensor_string /= "chebyshev_warped") then
-                        write (*, *) "ERROR: tensor_readout radial must be chebyshev_warped, got ", trim(tensor_string)
-                        stop
-                     end if
-                  !> @kw cutoff_function
-                  !> Cutoff function the model was fitted with. Only cosine2 (the squared cosine) is
-                  !> implemented; the keyword is read so that a model fitted with anything else is refused.
-                  else if (keyword == "cutoff_function") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, tensor_string
-                     if (tensor_string /= "cosine2") then
-                        write (*, *) "ERROR: tensor_readout cutoff_function must be cosine2, got ", trim(tensor_string)
-                        stop
-                     end if
-                  !> @kw species_pairs
-                  !> Whether the readout channels are split by neighbour species. Only the split form is
-                  !> implemented; off is refused.
-                  else if (keyword == "species_pairs") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, tensor_string
-                     if (tensor_string == "off") then
-                        write (*, *) "ERROR: tensor_readout species_pairs = off is not implemented"
-                        stop
-                     end if
-                  !> @kw unit_vector
-                  !> Whether the readout uses unit bond vectors. Only true is implemented; false is refused.
-                  else if (keyword == "unit_vector") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, tensor_logical
-                     if (.not. tensor_logical) then
-                        write (*, *) "ERROR: tensor_readout unit_vector must be true (full bond vectors are not implemented)"
-                        stop
-                     end if
-                  end if
-               end do
-               readout%is_tensor = (readout%model_type /= model_energy)
-               if (.not. readout%is_tensor) then
-                  write (*, *) "ERROR: the tensor_readout block has no target keyword"
-                  stop
-               end if
-               if (readout%rcut <= 0.d0 .or. readout%n_channels < 1 .or. readout%cross_channels < 0) then
-                  write (*, *) "ERROR: tensor_readout needs rcut > 0, n_channels >= 1 and cross_channels >= 0"
-                  stop
-               end if
-               if (readout%model_type == model_dipole .and. readout%cross_channels /= 0) then
-                  write (*, *) "ERROR: the dipole cross group is not implemented; cross_channels must be 0"
-                  stop
-               end if
-!         D, K1 and K follow from the numbers just read (YOUR routine)
-               call get_readout_sizes(readout, size(params%species_types))
-               if (readout%rcut > rcut_max) then
-                  rcut_max = readout%rcut
-               end if
-!       STAGED (bond model): one block per bond type (centre species, neighbour
-!       species). It must come after the tensor_readout block. The sparse file has
-!       one sparse bond per column: [ bond descriptor | SOAP_i | SOAP_j ].
+               call read_tensor_readout_block(10, params%species_types, readout, rcut_max, iostatus)
+!       STAGED (bond model): one block per bond type; read in tensor_io.f90
             else if (keyword == "site_bond") then
-               if (.not. readout%is_tensor) then
-                  write (*, *) "ERROR: a site_bond block needs a tensor_readout block before it"
-                  stop
-               end if
-               readout%n_bond_blocks = readout%n_bond_blocks + 1
-               n = readout%n_bond_blocks
-               n_species = size(params%species_types)
-               bond_type = 0
-               n_bond = 0
-               bond_file_desc = "none"
-               bond_file_alphas = "none"
-               iostatus = 0
-               do while (keyword /= "gap_end" .and. iostatus == 0)
-                  read (10, *, iostat=iostatus) keyword
-                  !> @kw bond_type
-                  !> Which pair of species this block's bonds join, as (t_i - 1)*n_species + t_j with t_i the
-                  !> species index of the centre atom and t_j that of its neighbour.
-                  !> @see n_bond
-                  if (keyword == "bond_type") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, bond_type
-                  !> @kw rcut
-                  !> Bond cutoff radius: every neighbour closer than this is a bond. All site_bond blocks of a
-                  !> file must use the same value.
-                  !> @units A
-                  else if (keyword == "rcut") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%rcut
-                  !> @kw n_bond
-                  !> Length of the bond descriptor, bond_channels**2 * n_species * 3. It is checked against
-                  !> bond_channels, and tells the reader where each column of desc_sparse splits into the bond
-                  !> descriptor and the two SOAP vectors.
-                  !> @see bond_channels
-                  else if (keyword == "n_bond") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, n_bond
-                  !> @kw zeta
-                  !> Exponent the product of the three kernels (bond descriptor and the SOAP vectors of both end
-                  !> atoms) is raised to. Rounded to the nearest integer.
-                  else if (keyword == "zeta") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%zeta
-                  !> @kw delta
-                  !> Scale of this block's kernel; the bond scalars are multiplied by its square.
-                  else if (keyword == "delta") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%delta
-                  !> @kw n_columns
-                  !> Number of weight columns of this block: 1 for a dipole model, 2 for a polarisability
-                  !> model.
-                  !> @see alphas_sparse
-                  else if (keyword == "n_columns") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%n_columns
-                  !> @kw desc_sparse
-                  !> File holding the sparse bonds, one value per line and one sparse bond after another: the
-                  !> bond descriptor (n_bond values), then the SOAP vector of the centre atom, then that of the
-                  !> neighbour.
-                  !> @see n_bond
-                  else if (keyword == "desc_sparse") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, bond_file_desc
-                  !> @kw alphas_sparse
-                  !> File holding the weights, one line of n_columns values per sparse bond. Its line count
-                  !> sets the number of sparse bonds.
-                  !> @see n_columns
-                  else if (keyword == "alphas_sparse") then
-                     backspace (10)
-                     read (10, *, iostat=iostatus) cjunk, cjunk, bond_file_alphas
-                  end if
-               end do
-!         bond_type = (t_i - 1)*n_species + t_j, the order the Python fit uses
-               if (bond_type < 1 .or. bond_type > n_species**2) then
-                  write (*, *) "ERROR: site_bond bond_type must be between 1 and n_species**2, got ", bond_type
-                  stop
-               end if
-               readout%bond(n)%central_species = (bond_type - 1)/n_species + 1
-               readout%bond(n)%neighbor_species = mod(bond_type - 1, n_species) + 1
-               if (readout%bond_channels < 1) then
-                  write (*, *) "ERROR: site_bond blocks need bond_channels >= 1 in the tensor_readout block"
-                  stop
-               end if
-               if (n_bond /= readout%bond_channels**2*n_species*(bond_lmax + 1)) then
-                  write (*, *) "ERROR: site_bond n_bond =", n_bond, " but bond_channels =", readout%bond_channels, &
-                     " gives bond descriptors of length", readout%bond_channels**2*n_species*(bond_lmax + 1)
-                  stop
-               end if
-               if (readout%bond(n)%n_columns /= readout%n_dim/3) then
-                  write (*, *) "ERROR: site_bond n_columns must be 1 for a dipole and 2 for a polarisability"
-                  stop
-               end if
-               if (bond_file_desc == "none" .or. bond_file_alphas == "none") then
-                  write (*, *) "ERROR: a site_bond block needs desc_sparse and alphas_sparse"
-                  stop
-               end if
-               call read_tensor_alphas_and_descriptors(bond_file_desc, bond_file_alphas, readout%bond(n)%n_columns, &
-                                                       readout%bond(n)%n_sparse, readout%bond(n)%alphas, bond_Qs)
-!         Split each column into its three parts; the two SOAP parts are equally long
-               i = (size(bond_Qs, 1) - n_bond)/2
-               if (i < 1 .or. n_bond + 2*i /= size(bond_Qs, 1)) then
-                  write (*, *) "ERROR: site_bond sparse file does not hold [bond | SOAP_i | SOAP_j]: ", trim(bond_file_desc)
-                  stop
-               end if
-               allocate (readout%bond(n)%Qb(1:n_bond, 1:readout%bond(n)%n_sparse))
-               allocate (readout%bond(n)%Qi(1:i, 1:readout%bond(n)%n_sparse))
-               allocate (readout%bond(n)%Qj(1:i, 1:readout%bond(n)%n_sparse))
-               readout%bond(n)%Qb = bond_Qs(1:n_bond, :)
-               readout%bond(n)%Qi = bond_Qs(n_bond + 1:n_bond + i, :)
-               readout%bond(n)%Qj = bond_Qs(n_bond + i + 1:n_bond + 2*i, :)
-               deallocate (bond_Qs)
-!         The neighbour list must reach the bond cutoff
-               if (readout%bond(n)%rcut > rcut_max) then
-                  rcut_max = readout%bond(n)%rcut
-               end if
+               call read_site_bond_block(10, size(params%species_types), readout, rcut_max, iostatus)
 !       distance_2b definitions here
             else if (keyword == "distance_2b") then
                n_distance_2b = n_distance_2b + 1
@@ -7223,6 +6915,20 @@ contains
          end if
       end do
       close (10)
+!   STAGED (tensor readout): the blocks the tensor_readout flags declare must all be there
+      if (readout%is_tensor) then
+         counter = 0
+         if (n_soap_turbo > 0) counter = count(soap_turbo_hypers(1:n_soap_turbo)%n_columns > 0)
+         if (counter /= size(params%species_types)) then
+            write (*, *) "ERROR: use_soap needs one soap_turbo block per species, found", counter
+            stop
+         end if
+         if (readout%use_bond .and. readout%n_bond_blocks /= size(params%species_types)**2) then
+            write (*, *) "ERROR: use_bond needs one site_bond block per bond type (", &
+               size(params%species_types)**2, "), found", readout%n_bond_blocks
+            stop
+         end if
+      end if
 
    end subroutine
 !**************************************************************************

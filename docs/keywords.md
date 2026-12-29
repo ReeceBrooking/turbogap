@@ -21,13 +21,13 @@ keyword in `src/read_files.f90` and regenerate with `make docs`.
 - [Output](#output) (20)
 - [GPU](#gpu) (5)
 
-**The potential (.gap) file** &mdash; 78 keywords
+**The potential (.gap) file** &mdash; 83 keywords
 
 - [soap_turbo](#soap-turbo) (41)
 - [distance_2b](#distance-2b) (7)
 - [angle_3b](#angle-3b) (9)
 - [core_pot](#core-pot) (3)
-- [tensor_readout](#tensor-readout) (10)
+- [tensor_readout](#tensor-readout) (15)
 - [site_bond](#site-bond) (8)
 
 # Keywords for the input file
@@ -529,6 +529,7 @@ Makes the file a dipole or polarisability model: what is predicted and the geome
 | Keyword | Type | Default | Units | Description | Depends on |
 | --- | --- | --- | --- | --- | --- |
 | `bond_channels` |  |  |  | Number of radial channels of the bond descriptor. Only needed when the file has site_bond blocks. | see `n_bond` |
+| `bond_l_max` |  |  |  | Legendre order of the bond descriptor. Only needed when the file has site_bond blocks; it must be the order this build implements (bond_lmax in types.f90). | see `bond_channels`; see `n_bond` |
 | `cross_channels` |  |  |  | Number of radial channels of the cross group of a polarisability model; it cannot exceed n_channels. Must be 0 for a dipole model. | see `n_channels` |
 | `cutoff_function` |  |  |  | Cutoff function the model was fitted with. Only cosine2 (the squared cosine) is implemented; the keyword is read so that a model fitted with anything else is refused. |  |
 | `n_channels` |  |  |  | Number of radial channels C of the readout geometry (warped Chebyshev polynomials times the cutoff function). | see `cross_channels` |
@@ -538,6 +539,10 @@ Makes the file a dipole or polarisability model: what is predicted and the geome
 | `species_pairs` |  |  |  | Whether the readout channels are split by neighbour species. Only the split form is implemented; off is refused. |  |
 | `target` |  |  |  | What the model predicts: dipole (3 numbers per frame) or polarisability (6 numbers, in the order xx yy zz xy yz zx). The tensor_readout block must come before the soap_turbo blocks of the file. | see `n_channels` |
 | `unit_vector` |  |  |  | Whether the readout uses unit bond vectors. Only true is implemented; false is refused. |  |
+| `use_2b` |  |  |  | Whether the model has a two-body (radial distribution) site model. Not implemented: a model with use_2b = .true. is refused. |  |
+| `use_3b` |  |  |  | Whether the model has a three-body (angular power spectrum) site model. Not implemented: a model with use_3b = .true. is refused. |  |
+| `use_bond` |  |  |  | Whether the model has the two-ended bond site model: one site_bond block per bond type, in bond_type order, after the soap_turbo blocks. Needs bond_channels and bond_l_max. | see `bond_channels`; see `bond_l_max` |
+| `use_soap` |  |  |  | Whether the model has a SOAP site model: one soap_turbo block per central species, right after the tensor_readout block. Required, as are use_2b, use_3b and use_bond. | see `use_bond` |
 
 ## site_bond
 
@@ -549,7 +554,7 @@ The two-ended bond term of a dipole or polarisability model, one block per order
 | `bond_type` |  |  |  | Which pair of species this block's bonds join, as (t_i - 1)*n_species + t_j with t_i the species index of the centre atom and t_j that of its neighbour. | see `n_bond` |
 | `delta` |  |  |  | Scale of this block's kernel; the bond scalars are multiplied by its square. |  |
 | `desc_sparse` |  |  |  | File holding the sparse bonds, one value per line and one sparse bond after another: the bond descriptor (n_bond values), then the SOAP vector of the centre atom, then that of the neighbour. | see `n_bond` |
-| `n_bond` |  |  |  | Length of the bond descriptor, bond_channels**2 * n_species * 3. It is checked against bond_channels, and tells the reader where each column of desc_sparse splits into the bond descriptor and the two SOAP vectors. | see `bond_channels` |
+| `n_bond` |  |  |  | Length of the bond descriptor, bond_channels**2 * n_species * (bond_l_max + 1). It is checked against bond_channels and bond_l_max, and tells the reader where each column of desc_sparse splits into the bond descriptor and the two SOAP vectors. | see `bond_channels` |
 | `n_columns` |  |  |  | Number of weight columns of this block: 1 for a dipole model, 2 for a polarisability model. | see `alphas_sparse` |
 | `rcut` |  |  | A | Bond cutoff radius: every neighbour closer than this is a bond. All site_bond blocks of a file must use the same value. |  |
 | `zeta` |  |  |  | Exponent the product of the three kernels (bond descriptor and the SOAP vectors of both end atoms) is raised to. Rounded to the nearest integer. |  |

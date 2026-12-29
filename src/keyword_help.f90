@@ -3232,6 +3232,14 @@ contains
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
+         write (*, '(A)') '  bond_l_max'
+         write (*, '(A)') '      Legendre order of the bond descriptor. Only needed when the file has'
+         write (*, '(A)') '      site_bond blocks; it must be the order this build implements'
+         write (*, '(A)') '      (bond_lmax in types.f90).'
+         write (*, '(A)') '      -> see bond_channels, n_bond'
+         write (*, '(A)') ''
+      end if
+      if (every .or. gap_only) then
          write (*, '(A)') '  cross_channels'
          write (*, '(A)') '      Number of radial channels of the cross group of a polarisability'
          write (*, '(A)') '      model; it cannot exceed n_channels. Must be 0 for a dipole model.'
@@ -3293,6 +3301,34 @@ contains
          write (*, '(A)') '      implemented; false is refused.'
          write (*, '(A)') ''
       end if
+      if (every .or. gap_only) then
+         write (*, '(A)') '  use_2b'
+         write (*, '(A)') '      Whether the model has a two-body (radial distribution) site model.'
+         write (*, '(A)') '      Not implemented: a model with use_2b = .true. is refused.'
+         write (*, '(A)') ''
+      end if
+      if (every .or. gap_only) then
+         write (*, '(A)') '  use_3b'
+         write (*, '(A)') '      Whether the model has a three-body (angular power spectrum) site'
+         write (*, '(A)') '      model. Not implemented: a model with use_3b = .true. is refused.'
+         write (*, '(A)') ''
+      end if
+      if (every .or. gap_only) then
+         write (*, '(A)') '  use_bond'
+         write (*, '(A)') '      Whether the model has the two-ended bond site model: one site_bond'
+         write (*, '(A)') '      block per bond type, in bond_type order, after the soap_turbo'
+         write (*, '(A)') '      blocks. Needs bond_channels and bond_l_max.'
+         write (*, '(A)') '      -> see bond_channels, bond_l_max'
+         write (*, '(A)') ''
+      end if
+      if (every .or. gap_only) then
+         write (*, '(A)') '  use_soap'
+         write (*, '(A)') '      Whether the model has a SOAP site model: one soap_turbo block per'
+         write (*, '(A)') '      central species, right after the tensor_readout block. Required, as'
+         write (*, '(A)') '      are use_2b, use_3b and use_bond.'
+         write (*, '(A)') '      -> see use_bond'
+         write (*, '(A)') ''
+      end if
 
 !     ---- site_bond
       if (every .or. gap_only) then
@@ -3330,10 +3366,10 @@ contains
       end if
       if (every .or. gap_only) then
          write (*, '(A)') '  n_bond'
-         write (*, '(A)') '      Length of the bond descriptor, bond_channels**2 * n_species * 3. It'
-         write (*, '(A)') '      is checked against bond_channels, and tells the reader where each'
-         write (*, '(A)') '      column of desc_sparse splits into the bond descriptor and the two'
-         write (*, '(A)') '      SOAP vectors.'
+         write (*, '(A)') '      Length of the bond descriptor, bond_channels**2 * n_species *'
+         write (*, '(A)') '      (bond_l_max + 1). It is checked against bond_channels and'
+         write (*, '(A)') '      bond_l_max, and tells the reader where each column of desc_sparse'
+         write (*, '(A)') '      splits into the bond descriptor and the two SOAP vectors.'
          write (*, '(A)') '      -> see bond_channels'
          write (*, '(A)') ''
       end if

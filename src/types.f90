@@ -39,10 +39,11 @@ module types
    ! so named integer constants play that role. Compare against the names.
    integer, parameter :: model_energy = 0, model_dipole = 1, model_polarisability = 2
 
-   ! STAGED (bond model): Legendre order of the bond descriptor. A fixed number,
-   ! the same as BOND_LMAX in the Python (gap_models.py). The number of radial
-   ! channels is NOT fixed: it is read from the model file (bond_channels in the
-   ! tensor_readout type below).
+   ! STAGED (bond model): Legendre order of the bond descriptor that
+   ! get_bond_descriptors (tensor_methods.f90) is written for. The fit's value
+   ! (gap_bond_lmax in the Python) is in the model file as bond_l_max, and a model
+   ! with any other value is refused. The number of radial channels is read from
+   ! the model file (bond_channels in the tensor_readout type below).
    integer, parameter :: bond_lmax = 2
 
    ! STAGED (bond model): one "site_bond" block of the .gap file. A block holds
@@ -71,6 +72,11 @@ module types
       integer :: n_channels = 0        ! C
       integer :: cross_channels = 0    ! C_x
       integer :: bond_channels = 0     ! C_b: radial channels of the bond descriptor
+      ! Site models the file declares (use_soap, use_2b, use_3b, use_bond in the
+      ! tensor_readout block). Only soap and bond are implemented, so these two
+      ! are kept: they say which blocks must follow.
+      logical :: use_soap = .false.
+      logical :: use_bond = .false.
       ! Derived by get_readout_sizes (tensor_methods.f90), never set by hand:
       integer :: n_dim = 0             ! D: 3 (dipole) or 6 (polarisability)
       integer :: n_cross = 0           ! K1 = C_x * n_species
