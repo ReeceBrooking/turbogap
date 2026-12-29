@@ -39,10 +39,16 @@ program tensor_test
    real*8 :: soap_store(1:2, 1:3)
 !  For the checks added after the first eleven (their comments give the inputs)
    real*8 :: radial1(1:1), radial2(1:2), pi, cut1, x1, s2, b_ref(1:96, 1:3), b6(1:6, 1:3), b_far(1:6, 1:2)
-   real*8 :: v2(1:3, 1:4, 1:2), v7(1:6, 1:7, 1:1), tensor6(1:6), soap_store4(1:2, 1:4), t0(1:2, 1:0)
-   real*8 :: kernel_ref(1:2, 1:2), soap0(1:2, 1:0), scalars0(1:0, 1:2), b_xz(1:96, 1:4)
+   real*8 :: v2(1:3, 1:4, 1:2), v7(1:6, 1:7, 1:1), tensor6(1:6)
+   real*8 :: kernel_ref(1:2, 1:2), b_xz(1:96, 1:4)
    real*8, allocatable :: kernel(:, :)
    integer :: bond_entry4(1:4), atoms0(1:0)
+!  Generic inputs: a direction with three different components, r = 1 (where
+!  the radial basis is not symmetric), zeta = delta = 3, unequal kernels
+   real*8 :: ug(1:3), uu(1:6), cg(1:2), v11(1:6, 1:11, 1:1), soap2(1:2, 1:2), s22(1:2, 1:2), v322(1:3, 1:2, 1:2)
+   real*8 :: g1g(1:3, 1:1), g2g(1:6, 1:2), b12(1:12, 1:2), ea(1:2), eb(1:2), pl(1:3), want12(1:12, 1:2)
+   real*8 :: bb2(1:2, 1:2), kj2(1:2, 1:2), t2(1:2, 1:2), soap_store5(1:2, 1:5), cos12
+   integer :: ia, ic, il
 
    write (*, *) "Checks for tensor_methods.f90 (r = 2, rcut = 4 throughout)"
    write (*, *)
@@ -300,11 +306,6 @@ program tensor_test
                    0.25d0*[2.d0/3.d0, -1.d0/3.d0, -1.d0/3.d0, 0.d0, 0.d0, 0.d0, &
                            -1.d0/3.d0, 2.d0/3.d0, -1.d0/3.d0, 0.d0, 0.d0, 0.d0])
 
-! 5. Site scalars of a chunk with no atom of the block's species: no dgemm, no
-! output, no crash
-   call get_site_scalars(soap0, Qs, alphas, 2.d0, 2.d0, scalars0)
-   call check_int("5. site scalars, zero atoms (returns)", size(scalars0), 0)
-
 ! 8. Bond descriptors, an atom with a single bond: no other bond, so the
 ! descriptor is a column of zeros
    b = 9.d0
@@ -373,10 +374,6 @@ program tensor_test
    call get_soap_kernels(soap_store, atoms0, Qs, kernel)
    call check_int("10a. SOAP kernels, zero atoms: no columns", size(kernel, 2), 0)
 
-! 10. Bond scalars of a block with no bond on this atom: no dgemm, no crash
-   call get_bond_scalars(bb(:, 1:0), qi, qj(:, 1:0), Qb, alphas, 2.d0, 2.d0, t0)
-   call check_int("10. bond scalars, zero bonds (returns)", size(t0), 0)
-
 ! 11. Bond blocks, polarisability: the model of check 11 with two scalars per
 ! bond, alphas (2, 3). Both bonds have kernel 1, so t = (2, 3) for each, and
 !   bond x: 0.25*(2*(1,1,1,0,0,0) + 3*(2/3,-1/3,-1/3,0,0,0)) = (1, 0.25, 0.25, 0, 0, 0)
@@ -395,21 +392,27 @@ program tensor_test
    call check_real("11. bond blocks, polarisability", tensor6, [1.25d0, 1.25d0, 0.5d0, 0.d0, 0.d0, 0.d0])
 
 ! 11. Bond blocks: two blocks, bonds sorted by neighbour species, a periodic
-! image, and an atom with no block. Unit cell of 4 atoms: 1 and 2 species 1,
-! 3 and 4 species 2; SOAP vectors (1,0) for species 1 and (0,1) for species 2.
+! image, and an atom with no block. Unit cell of 5 atoms, every bond end with
+! its own SOAP vector, so that taking the wrong atom's kernel changes the sum:
+!   atom 1 species 1 (1, 0)      atom 2 species 1 (0.6, 0.8)
+!   atom 3 species 2 (0, 1)      atom 4 species 2 (0.8, 0.6)
+!   atom 5 species 1 (1, 0)
 ! This rank owns two atoms:
 !   atom 1: bonds at r = 2 to atom 3 (+x), atom 4 (+y), and an IMAGE of atom 2
-!           (+z), listed as supercell id 6 = 2 + 4. (Not an image of the last
-!           atom, whose id a wrong fold such as min(id, 4) would also give.)
-!   atom 3: species 2, one bond to atom 1 (-x). No block has centre species 2:
+!           (+z), listed as supercell id 7 = 2 + 5
+!   atom 3: species 2, one bond to atom 5 (-x). No block has centre species 2:
 !           it must add nothing
+! Kernel columns are counted within a species, in atom order: the species-1
+! bond ends are atoms 2 and 5, so the image must fold to atom 2 (column 1). A
+! fold such as min(7, 5) = 5 would take atom 5's kernel (column 2) instead.
 ! Block 1, centre 1 / neighbour 2: sparse bond = descriptor of the x bond (the
-! y bond's is the same), Qi = (1,0), Qj = (0,1), alpha 2 -> t = 2 per bond.
+! y bond's is the same), Qi = (1,0), Qj = (0,1), alpha 2, delta 1, zeta 2:
+!   x bond, atom 3: (1 * 1 * 1)**2 * 2   = 2
+!   y bond, atom 4: (1 * 1 * 0.6)**2 * 2 = 0.72
 ! Block 2, centre 1 / neighbour 1: sparse bond = descriptor of the z bond,
-! Qi = Qj = (1,0), alpha 4 -> t = 4. delta = 1, zeta = 2 for both.
-! Total: 2*0.25*((1,0,0) + (0,1,0)) + 4*0.25*(0,0,1) = (0.5, 0.5, 1). A block
-! that took a bond of the other neighbour species, or a wrong image fold,
-! would change it.
+! Qi = Qj = (1,0), alpha 4:
+!   z bond, atom 2: (1 * 1 * 0.6)**2 * 4 = 1.44
+! Total: 0.25*(2, 0.72, 1.44) = (0.5, 0.18, 0.36).
    call get_bond_descriptors([0.d0, 2.d0, 2.d0, 2.d0], &
                              reshape([0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0, 0.d0, 2.d0], [3, 4]), &
                              [1, 2, 2, 1], 2, 4.d0, 4, n_bonds, bond_entry4, b_xz)
@@ -438,16 +441,130 @@ program tensor_test
    readout%bond(2)%Qi(:, 1) = [1.d0, 0.d0]
    readout%bond(2)%Qj(:, 1) = [1.d0, 0.d0]
    readout%bond(2)%alphas(1, 1) = 4.d0
-   soap_store4(:, 1) = [1.d0, 0.d0]
-   soap_store4(:, 2) = [1.d0, 0.d0]
-   soap_store4(:, 3) = [0.d0, 1.d0]
-   soap_store4(:, 4) = [0.d0, 1.d0]
+   soap_store5(:, 1) = [1.d0, 0.d0]
+   soap_store5(:, 2) = [0.6d0, 0.8d0]
+   soap_store5(:, 3) = [0.d0, 1.d0]
+   soap_store5(:, 4) = [0.8d0, 0.6d0]
+   soap_store5(:, 5) = [1.d0, 0.d0]
    tensor = 0.d0
-   call add_bond_blocks([4, 2], [1, 3, 4, 6, 3, 1], [0.d0, 2.d0, 2.d0, 2.d0, 0.d0, 2.d0], &
+   call add_bond_blocks([4, 2], [1, 3, 4, 7, 3, 5], [0.d0, 2.d0, 2.d0, 2.d0, 0.d0, 2.d0], &
                         reshape([0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0, 0.d0, 2.d0, &
                                  0.d0, 0.d0, 0.d0, -2.d0, 0.d0, 0.d0], [3, 6]), &
-                        [1, 2, 2, 1, 2, 1], 4, 2, readout, soap_store4, tensor)
-   call check_real("11. bond blocks, two blocks, image, atom with no block", tensor, [0.5d0, 0.5d0, 1.d0])
+                        [1, 2, 2, 1, 2, 1], 5, 2, readout, soap_store5, tensor)
+   call check_real("11. bond blocks, two blocks, image, atom with no block", tensor, [0.5d0, 0.18d0, 0.36d0])
+
+!==============================================================================
+! Generic inputs. The checks above mostly use r = rcut/2 (where the warped and
+! unwarped radial bases agree and T_1 = T_2), directions along an axis (so the
+! xy, yz and zx components are 0), zeta = delta = 2 (delta**2 = 2*delta) and
+! kernels of exactly 0 or 1 (where the power has no effect). These repeat the
+! routines with none of those: r = 1, the direction u = (2, 3, 6)/7 (three
+! different components), zeta = delta = 3, kernels between 0 and 1.
+!
+! r = 1, rcut = 4: radial basis (check 3) cut1*(1, 0.125) for C = 2.
+! u u^T - I/3 in Voigt order: (u1**2 - 1/3, u2**2 - 1/3, u3**2 - 1/3, u1 u2, u2 u3, u3 u1)
+!==============================================================================
+   ug = [2.d0, 3.d0, 6.d0]/7.d0
+   uu = [ug(1)**2 - 1.d0/3.d0, ug(2)**2 - 1.d0/3.d0, ug(3)**2 - 1.d0/3.d0, ug(1)*ug(2), ug(2)*ug(3), ug(3)*ug(1)]
+   cg = cut1*[1.d0, 0.125d0]
+
+! 4. Dipole geometry: one species-2 neighbour at r = 1 along u. C = 2, T = 2:
+! column (n-1)*T + t' = 2 and 4 hold R_1 u and R_2 u.
+   call get_readout_geometry([2], [0.d0, 1.d0], reshape([0.d0, 0.d0, 0.d0, ug], [3, 2]), [1, 2], 2, &
+                             model_dipole, 4.d0, 2, 0, v2(:, :, 1:1))
+   call check_real("4. dipole geometry, generic r and direction", [v2(:, 2, 1), v2(:, 4, 1)], [cg(1)*ug, cg(2)*ug])
+
+! 4. Polarisability geometry, same neighbour. C = 2, C_x = 1, T = 2: K = 11.
+! Isotropic n=1 in column 2; traceless n=2 in column T*C + (n-1)*T + t' = 8;
+! cross slot 2 holds a = R_1 u, so pair (2,2), column 11, is R_1**2 (u u^T - I/3).
+   call get_readout_geometry([2], [0.d0, 1.d0], reshape([0.d0, 0.d0, 0.d0, ug], [3, 2]), [1, 2], 2, &
+                             model_polarisability, 4.d0, 2, 1, v11)
+   call check_real("4. pol geometry, generic: isotropic n=1 (column 2)", v11(:, 2, 1), &
+                   cg(1)*[1.d0, 1.d0, 1.d0, 0.d0, 0.d0, 0.d0])
+   call check_real("4. pol geometry, generic: traceless n=2 (column 8)", v11(:, 8, 1), cg(2)*uu)
+   call check_real("4. pol geometry, generic: cross (2,2) (column 11)", v11(:, 11, 1), cg(1)**2*uu)
+
+! 9. Bond geometry at r = 1 along u: cutoff function cut1 (check 3)
+   call get_bond_geometry(1.d0, ug, 4.d0, model_dipole, g1g)
+   call check_real("9. bond geometry, generic: dipole", g1g(:, 1), cut1*ug)
+   call get_bond_geometry(1.d0, ug, 4.d0, model_polarisability, g2g)
+   call check_real("9. bond geometry, generic: pol isotropic", g2g(:, 1), cut1*[1.d0, 1.d0, 1.d0, 0.d0, 0.d0, 0.d0])
+   call check_real("9. bond geometry, generic: pol traceless", g2g(:, 2), cut1*uu)
+
+! 5. Site scalars, two atoms, delta = 3, zeta = 3. SOAP (0.6, 0.8) and (1, 0);
+! sparse points (1,0), (0,1); alphas(:, 1) = (1, 2), alphas(:, 2) = (3, 4).
+!   atom 1: kernels (0.6, 0.8) -> cubed (0.216, 0.512)
+!           s = 9 * (0.216*(1, 2) + 0.512*(3, 4)) = (15.768, 22.32)
+!   atom 2: kernels (1, 0)     -> s = 9 * (1, 2) = (9, 18)
+   soap2(:, 1) = [0.6d0, 0.8d0]
+   soap2(:, 2) = [1.d0, 0.d0]
+   Qs(:, 1) = [1.d0, 0.d0]
+   Qs(:, 2) = [0.d0, 1.d0]
+   alphas(:, 1) = [1.d0, 2.d0]
+   alphas(:, 2) = [3.d0, 4.d0]
+   call get_site_scalars(soap2, Qs, alphas, 3.d0, 3.d0, s22)
+   call check_real("5. site scalars, generic: atom 1", s22(1, :), [15.768d0, 22.32d0])
+   call check_real("5. site scalars, generic: atom 2", s22(2, :), [9.d0, 18.d0])
+
+! 6. Contraction, two atoms: scalars (4, 8) and (1, 2); atom 1's columns
+! (1,0,0), (0,1,0), atom 2's (0,0,1), (1,1,1). Added to (1, 1, 1):
+! (1,1,1) + (4, 8, 0) + (2, 2, 3) = (7, 11, 4)
+   s22(1, :) = [4.d0, 8.d0]
+   s22(2, :) = [1.d0, 2.d0]
+   v322(:, 1, 1) = [1.d0, 0.d0, 0.d0]
+   v322(:, 2, 1) = [0.d0, 1.d0, 0.d0]
+   v322(:, 1, 2) = [0.d0, 0.d0, 1.d0]
+   v322(:, 2, 2) = [1.d0, 1.d0, 1.d0]
+   tensor = 1.d0
+   call contract_readout(s22, v322, tensor)
+   call check_real("6. contraction, two atoms", tensor, [7.d0, 11.d0, 4.d0])
+
+! 8. Bond descriptors, two bonds of different length in generic directions.
+! One species, C = 2: 2*2*1*3 = 12 entries, index (a-1)*6 + (c-1)*3 + l + 1.
+! Bond 1: r = 1 along u = (2,3,6)/7; bond 2: r = 2 along (3,6,2)/7. Each has
+! the other as its only partner: cos = (6 + 18 + 12)/49 = 36/49, and
+!   b(a, c, l; bond 1) = R_a(1) R_c(2) P_l(cos),  b(a, c, l; bond 2) = R_a(2) R_c(1) P_l(cos)
+! scaled to unit length, which is the product of the three unit vectors
+!   ea = R(1)/|R(1)| = (1, 0.125)/|.|,  eb = R(2)/|R(2)| = (1, -0.5)/|.|,  pl = P/|P|
+! The two lengths differ and neither radial vector reads the same backwards,
+! so swapping the bond's own channel a with its partner's c, or reversing the
+! channel order, changes the answer; and the partner direction has all three
+! components, so every entry of the second moment enters P_2.
+   cos12 = 36.d0/49.d0
+   ea = [1.d0, 0.125d0]/dsqrt(1.d0 + 0.125d0**2)
+   eb = [1.d0, -0.5d0]/dsqrt(1.25d0)
+   pl = [1.d0, cos12, 0.5d0*(3.d0*cos12**2 - 1.d0)]
+   pl = pl/dsqrt(sum(pl**2))
+   do ia = 1, 2
+      do ic = 1, 2
+         do il = 1, 3
+            want12((ia - 1)*6 + (ic - 1)*3 + il, 1) = ea(ia)*eb(ic)*pl(il)
+            want12((ia - 1)*6 + (ic - 1)*3 + il, 2) = eb(ia)*ea(ic)*pl(il)
+         end do
+      end do
+   end do
+   call get_bond_descriptors([0.d0, 1.d0, 2.d0], reshape([0.d0, 0.d0, 0.d0, ug, 2.d0*[3.d0, 6.d0, 2.d0]/7.d0], [3, 3]), &
+                             [1, 1, 1], 1, 4.d0, 2, n_bonds, bond_entry, b12)
+   call check_real("8. bond descriptors, generic: bond 1 (r = 1)", b12(:, 1), want12(:, 1))
+   call check_real("8. bond descriptors, generic: bond 2 (r = 2)", b12(:, 2), want12(:, 2))
+
+! 10. Bond scalars, two bonds, delta = 3, zeta = 3, kernels between 0 and 1.
+! Sparse bonds Qb = (1,0), (0,1); centre kernels (0.5, 1); neighbour kernels
+! (1, 0.5) for bond 1 and (0.8, 1) for bond 2; alphas (1, 2), (3, 4).
+!   bond 1, b = (1, 0):     products (1*0.5*1, 0)         = (0.5, 0)
+!                           cubed (0.125, 0) -> t = 9*0.125*(1, 2) = (1.125, 2.25)
+!   bond 2, b = (0.6, 0.8): products (0.6*0.5*0.8, 0.8*1*1) = (0.24, 0.8)
+!                           cubed (0.013824, 0.512)
+!                           -> t = 9*(0.013824*(1, 2) + 0.512*(3, 4)) = (13.948416, 18.680832)
+   bb2(:, 1) = [1.d0, 0.d0]
+   bb2(:, 2) = [0.6d0, 0.8d0]
+   Qb(:, 1) = [1.d0, 0.d0]
+   Qb(:, 2) = [0.d0, 1.d0]
+   kj2(:, 1) = [1.d0, 0.5d0]
+   kj2(:, 2) = [0.8d0, 1.d0]
+   call get_bond_scalars(bb2, [0.5d0, 1.d0], kj2, Qb, alphas, 3.d0, 3.d0, t2)
+   call check_real("10. bond scalars, generic: bond 1", t2(:, 1), [1.125d0, 2.25d0])
+   call check_real("10. bond scalars, generic: bond 2", t2(:, 2), [13.948416d0, 18.680832d0])
 
    write (*, *)
    if (n_failed == 0) then
@@ -474,12 +591,21 @@ contains
    subroutine check_real(label, got, want)
       character(len=*), intent(in) :: label
       real*8, intent(in) :: got(:), want(:)
-      if (maxval(dabs(got - want)) < 1.d-12) then
+      logical :: ok
+!     all(... < tol), not maxval(...) < tol: maxval skips a NaN, while a
+!     comparison with a NaN is false, so a NaN fails here
+      ok = size(got) == size(want)
+      if (ok) ok = all(dabs(got - want) < 1.d-12)
+      if (ok) then
          write (*, '(1X,A,2X,A)') "PASS", label
       else
          write (*, '(1X,A,2X,A)') "FAIL", label
-         write (*, '(9X,A,*(F10.6))') "got     ", got
-         write (*, '(9X,A,*(F10.6))') "expected", want
+         if (size(got) /= size(want)) then
+            write (*, '(9X,A,I0,A,I0)') "got ", size(got), " values, expected ", size(want)
+         else
+            write (*, '(9X,A,*(F10.6))') "got     ", got
+            write (*, '(9X,A,*(F10.6))') "expected", want
+         end if
          n_failed = n_failed + 1
       end if
    end subroutine

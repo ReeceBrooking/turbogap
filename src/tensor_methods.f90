@@ -247,6 +247,8 @@ contains
       n_sites = size(soap, 2)
       n_sparse = size(Qs, 2)
       n_cols = size(alphas, 1)
+!   No atom of this block's species in the chunk: nothing to multiply
+      if (n_sites == 0) return
       allocate (Kmat(1:n_sites, 1:n_sparse))
       call dgemm("t", "n", n_sites, n_sparse, n_soap, 1.d0, soap, n_soap, Qs, n_soap, 0.d0, Kmat, n_sites)
       Kmat = Kmat**nint(zeta)
