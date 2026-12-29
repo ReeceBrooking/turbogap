@@ -6433,19 +6433,19 @@ contains
 !         would silently take column 1 of a K-column alphas file.
                if (soap_turbo_hypers(n_soap_turbo)%n_columns > 0 .and. .not. readout%is_tensor) then
                   write (*, *) "ERROR: a soap_turbo block has n_columns > 0 but no tensor_readout block came before it"
-                  stop
+                  call turbogap_abort()
                end if
                if (readout%is_tensor) then
                   if (soap_turbo_hypers(n_soap_turbo)%n_columns /= readout%n_columns) then
                      write (*, *) "ERROR: soap_turbo block n_columns =", soap_turbo_hypers(n_soap_turbo)%n_columns, &
                         "but the tensor_readout block gives K =", readout%n_columns
-                     stop
+                     call turbogap_abort()
                   end if
 !           The local-property files are not read for a tensor block, so the
 !           code that sizes and broadcasts them must not be told there are any
                   if (soap_turbo_hypers(n_soap_turbo)%has_local_properties .or. soap_turbo_hypers(n_soap_turbo)%has_vdw) then
                      write (*, *) "ERROR: a soap_turbo block of a dipole/polarisability model cannot have local properties"
-                     stop
+                     call turbogap_abort()
                   end if
                   call read_tensor_alphas_and_descriptors(soap_turbo_hypers(n_soap_turbo)%file_desc, &
                                                           soap_turbo_hypers(n_soap_turbo)%file_alphas, &
@@ -6627,7 +6627,7 @@ contains
                   if (size(soap_turbo_hypers(n_soap_turbo)%Qs, 1) /= soap_turbo_hypers(n_soap_turbo)%dim) then
                      write (*, *) "ERROR: desc_sparse has descriptor width", size(soap_turbo_hypers(n_soap_turbo)%Qs, 1), &
                         "but this soap_turbo block produces", soap_turbo_hypers(n_soap_turbo)%dim
-                     stop
+                     call turbogap_abort()
                   end if
                end if
 !       STAGED (tensor readout): the block that makes this .gap a dipole/polarisability
@@ -6920,12 +6920,12 @@ contains
          if (n_soap_turbo > 0) counter = count(soap_turbo_hypers(1:n_soap_turbo)%n_columns > 0)
          if (counter /= size(params%species_types)) then
             write (*, *) "ERROR: use_soap needs one soap_turbo block per species, found", counter
-            stop
+            call turbogap_abort()
          end if
          if (readout%use_bond .and. readout%n_bond_blocks /= size(params%species_types)**2) then
             write (*, *) "ERROR: use_bond needs one site_bond block per bond type (", &
                size(params%species_types)**2, "), found", readout%n_bond_blocks
-            stop
+            call turbogap_abort()
          end if
       end if
 

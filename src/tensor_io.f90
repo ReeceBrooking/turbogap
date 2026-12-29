@@ -9,6 +9,7 @@ module tensor_io
 
    use types, only: tensor_readout, model_energy, model_dipole, model_polarisability, bond_lmax
    use tensor_methods, only: get_readout_sizes
+   use error, only: turbogap_abort
 
    implicit none
 
@@ -63,7 +64,7 @@ contains
                readout%model_type = model_polarisability
             else
                write (*, *) "ERROR: tensor_readout target must be dipole or polarisability, got ", trim(tensor_string)
-               stop
+               call turbogap_abort()
             end if
             !> @kw rcut
             !> Cutoff radius of the readout geometry: neighbours closer than this contribute to an atom's
@@ -145,7 +146,7 @@ contains
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_species
             if (iostatus /= 0 .or. any(tensor_species /= species_types)) then
                write (*, *) "ERROR: tensor_readout species must match the input file species, in the same order"
-               stop
+               call turbogap_abort()
             end if
             deallocate (tensor_species)
             !> @kw radial
@@ -156,7 +157,7 @@ contains
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_string
             if (tensor_string /= "chebyshev_warped") then
                write (*, *) "ERROR: tensor_readout radial must be chebyshev_warped, got ", trim(tensor_string)
-               stop
+               call turbogap_abort()
             end if
             !> @kw cutoff_function
             !> Cutoff function the model was fitted with. Only cosine2 (the squared cosine) is
@@ -166,7 +167,7 @@ contains
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_string
             if (tensor_string /= "cosine2") then
                write (*, *) "ERROR: tensor_readout cutoff_function must be cosine2, got ", trim(tensor_string)
-               stop
+               call turbogap_abort()
             end if
             !> @kw species_pairs
             !> Whether the readout channels are split by neighbour species. Only the split form is
@@ -176,7 +177,7 @@ contains
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_string
             if (tensor_string == "off") then
                write (*, *) "ERROR: tensor_readout species_pairs = off is not implemented"
-               stop
+               call turbogap_abort()
             end if
             !> @kw unit_vector
             !> Whether the readout uses unit bond vectors. Only true is implemented; false is refused.
@@ -185,39 +186,39 @@ contains
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_logical
             if (.not. tensor_logical) then
                write (*, *) "ERROR: tensor_readout unit_vector must be true (full bond vectors are not implemented)"
-               stop
+               call turbogap_abort()
             end if
          end if
       end do
       readout%is_tensor = (readout%model_type /= model_energy)
       if (.not. readout%is_tensor) then
          write (*, *) "ERROR: the tensor_readout block has no target keyword"
-         stop
+         call turbogap_abort()
       end if
       if (readout%rcut <= 0.d0 .or. readout%n_channels < 1 .or. readout%cross_channels < 0) then
          write (*, *) "ERROR: tensor_readout needs rcut > 0, n_channels >= 1 and cross_channels >= 0"
-         stop
+         call turbogap_abort()
       end if
       if (n_flags /= 4) then
          write (*, *) "ERROR: tensor_readout needs all of use_soap, use_2b, use_3b and use_bond"
-         stop
+         call turbogap_abort()
       end if
       if (use_2b .or. use_3b) then
          write (*, *) "ERROR: the 2b and 3b site models are not implemented; use_2b and use_3b must be false"
-         stop
+         call turbogap_abort()
       end if
       if (.not. readout%use_soap) then
          write (*, *) "ERROR: a tensor model needs its SOAP site model; use_soap must be true"
-         stop
+         call turbogap_abort()
       end if
       if (readout%use_bond .and. (readout%bond_channels < 1 .or. bond_l_max /= bond_lmax)) then
          write (*, *) "ERROR: use_bond needs bond_channels >= 1 and bond_l_max =", bond_lmax, &
             "(the order this build implements), got", readout%bond_channels, bond_l_max
-         stop
+         call turbogap_abort()
       end if
       if (readout%model_type == model_dipole .and. readout%cross_channels /= 0) then
          write (*, *) "ERROR: the dipole cross group is not implemented; cross_channels must be 0"
-         stop
+         call turbogap_abort()
       end if
 !   D, K1 and K follow from the numbers just read
       call get_readout_sizes(readout, size(species_types))
@@ -250,11 +251,11 @@ contains
 
       if (.not. readout%is_tensor) then
          write (*, *) "ERROR: a site_bond block needs a tensor_readout block before it"
-         stop
+         call turbogap_abort()
       end if
       if (.not. readout%use_bond) then
          write (*, *) "ERROR: a site_bond block in a model whose tensor_readout has use_bond = .false."
-         stop
+         call turbogap_abort()
       end if
       readout%n_bond_blocks = readout%n_bond_blocks + 1
       n = readout%n_bond_blocks
@@ -326,26 +327,26 @@ contains
 !   bond_type = (t_i - 1)*n_species + t_j, the order the Python fit uses
       if (bond_type < 1 .or. bond_type > n_species**2) then
          write (*, *) "ERROR: site_bond bond_type must be between 1 and n_species**2, got ", bond_type
-         stop
+         call turbogap_abort()
       end if
       if (bond_type /= n) then
          write (*, *) "ERROR: site_bond blocks must come in bond_type order; block", n, "has bond_type", bond_type
-         stop
+         call turbogap_abort()
       end if
       readout%bond(n)%central_species = (bond_type - 1)/n_species + 1
       readout%bond(n)%neighbor_species = mod(bond_type - 1, n_species) + 1
       if (n_bond /= readout%bond_channels**2*n_species*(bond_lmax + 1)) then
          write (*, *) "ERROR: site_bond n_bond =", n_bond, " but bond_channels =", readout%bond_channels, &
             " gives bond descriptors of length", readout%bond_channels**2*n_species*(bond_lmax + 1)
-         stop
+         call turbogap_abort()
       end if
       if (readout%bond(n)%n_columns /= readout%n_dim/3) then
          write (*, *) "ERROR: site_bond n_columns must be 1 for a dipole and 2 for a polarisability"
-         stop
+         call turbogap_abort()
       end if
       if (bond_file_desc == "none" .or. bond_file_alphas == "none") then
          write (*, *) "ERROR: a site_bond block needs desc_sparse and alphas_sparse"
-         stop
+         call turbogap_abort()
       end if
       call read_tensor_alphas_and_descriptors(bond_file_desc, bond_file_alphas, readout%bond(n)%n_columns, &
                                               readout%bond(n)%n_sparse, readout%bond(n)%alphas, bond_Qs)
@@ -353,7 +354,7 @@ contains
       i = (size(bond_Qs, 1) - n_bond)/2
       if (i < 1 .or. n_bond + 2*i /= size(bond_Qs, 1)) then
          write (*, *) "ERROR: site_bond sparse file does not hold [bond | SOAP_i | SOAP_j]: ", trim(bond_file_desc)
-         stop
+         call turbogap_abort()
       end if
       allocate (readout%bond(n)%Qb(1:n_bond, 1:readout%bond(n)%n_sparse))
       allocate (readout%bond(n)%Qi(1:i, 1:readout%bond(n)%n_sparse))
@@ -408,7 +409,7 @@ contains
       close (unit_number)
       if (n_sparse < 1 .or. mod(i, max(n_sparse, 1)) /= 0) then
          write (*, *) "ERROR: bad tensor descriptor/alphas files, line counts do not match: ", trim(file_desc)
-         stop
+         call turbogap_abort()
       end if
       dim = i/n_sparse
 
@@ -420,7 +421,7 @@ contains
          read (unit_number, *, iostat=iostatus) alphas(1:n_cols, i)
          if (iostatus /= 0) then
             write (*, *) "ERROR: could not read", n_cols, "alphas from line", i, "of ", trim(file_alphas)
-            stop
+            call turbogap_abort()
          end if
       end do
       close (unit_number)

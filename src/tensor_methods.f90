@@ -27,6 +27,7 @@
 module tensor_methods
 
    use types
+   use error, only: turbogap_abort
 #ifndef _GPU
    use soap_turbo_desc, only: get_soap, assign_species_multiplicity
 #endif
@@ -452,8 +453,9 @@ contains
 
 !   YOUR CODE
       if (bond_lmax /= 2) then
-         write (*, *) "ERROR: get_bond_descriptors is written for bond_lmax = 2"
-         stop
+         write (*, *) "ERROR: get_bond_descriptors is written for bond_lmax = 2, but types.f90 sets bond_lmax =", &
+            bond_lmax, "; restore bond_lmax = 2 or extend get_bond_descriptors"
+         call turbogap_abort()
       end if
       n_bonds = 0
       do j = 2, size(rjs)
@@ -1010,8 +1012,9 @@ contains
          end do
       end if
 #else
-      write (*, *) "ERROR: tensor (dipole/polarisability) models are not available in the GPU build"
-      stop
+      write (*, *) "ERROR: tensor (dipole/polarisability) models are not available in the GPU build; ", &
+         "run them with the CPU build (bin/turbogap)"
+      call turbogap_abort()
 #endif
 
    end subroutine
