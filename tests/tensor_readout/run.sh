@@ -78,7 +78,7 @@ run() {
 run energy 1
 cp run_energy/soap_1.dat run_energy/soap_2.dat . || die "the energy run wrote no SOAP vectors"
 
-for tag in dip pol; do
+for tag in dip pol pol0; do
   run "$tag" "$RANKS"
   "$PY" "$here/ref.py" "$tag" > "ref_$tag" || die "ref.py failed for $tag"
   "$PY" - "$tag" "$TOL" <<'PYEOF' || status=1
@@ -108,9 +108,10 @@ else
   status=1
 fi
 
-# refuse <name> <model> <input line> <old> <new> <message>: the model with one
-# edit (old -> new in its .gap file, plus an extra input line if given) must
-# stop with exit status 1 and print the message, not run on to an answer.
+# refuse <name> <model> <input line> <old> <new> <message> [mode]: the model
+# with one edit (old -> new in its .gap file, plus an extra input line if
+# given), run in the given mode (default predict), must stop with exit status 1
+# and print the message, not run on to an answer.
 # old = @soap_first moves the first soap_turbo block before tensor_readout;
 # new = no_n_columns then also takes that block's n_columns line out.
 refuse() {
@@ -133,7 +134,7 @@ elif old:
     s = s.replace(old, new, 1)
 open(path, 'w').write(s)
 PYEOF
-  (cd "$dir" && OMP_NUM_THREADS=1 mpirun ${MPI_OVERSUBSCRIBE:-} -np 1 "$BIN" predict > log 2>&1)
+  (cd "$dir" && OMP_NUM_THREADS=1 mpirun ${MPI_OVERSUBSCRIBE:-} -np 1 "$BIN" "${7:-predict}" > log 2>&1)
   local rc=$?
   if [ "$rc" -eq 1 ] && grep -aqF "$6" "$dir/log"; then
     printf 'PASS refused: %s\n' "$1"
@@ -165,4 +166,51 @@ printf '1.0\n2.0\n' > gap/q2b.dat && printf '1.0 1.0\n1.0 1.0\n' > gap/a2b.dat |
 refuse distance_2b_block dip "" "gap_beg soap_turbo" \
   $'gap_beg distance_2b\nspecies1 = C\nspecies2 = O\ndelta = 1.0\nsigma = 1.0\nrcut = 3.0\ndesc_sparse = \'gap/q2b.dat\'\nalphas_sparse = \'gap/a2b.dat\'\ngap_end\ngap_beg soap_turbo' \
   "cannot have distance_2b, angle_3b or core_pot blocks"
+
+# tensor_readout block (tensor_io.f90)
+refuse target_unknown dip "" "target = dipole" "target = quadrupole" "target must be dipole or polarisability"
+refuse target_missing dip "" $'target = dipole\n' "" "has no target keyword"
+refuse readout_species_order dip "" "species_pairs = .true." $'species_pairs = .true.\nspecies = O C' \
+  "tensor_readout species must match the input file species"
+refuse radial_other dip "" "species_pairs = .true." $'species_pairs = .true.\nradial = gaussian' \
+  "radial must be chebyshev_warped"
+refuse cutoff_function_other dip "" "species_pairs = .true." $'species_pairs = .true.\ncutoff_function = cosine' \
+  "cutoff_function must be cosine2"
+refuse unit_vector_false dip "" "species_pairs = .true." $'species_pairs = .true.\nunit_vector = .false.' \
+  "unit_vector must be true"
+refuse readout_rcut_zero dip "" "rcut = 3.0" "rcut = 0.0" "needs rcut > 0, n_channels >= 1 and cross_channels >= 0"
+refuse flag_missing dip "" $'use_2b = .false.\n' "" "needs all of use_soap, use_2b, use_3b and use_bond"
+refuse use_3b_true dip "" "use_3b = .false." "use_3b = .true." "the 2b and 3b site models are not implemented"
+refuse use_soap_false dip "" "use_soap = .true." "use_soap = .false." "use_soap must be true"
+refuse bond_channels_zero dip "" "bond_channels = 2" "bond_channels = 0" "use_bond needs bond_channels >= 1 and bond_l_max >= 0"
+refuse bond_l_max_negative dip "" "bond_l_max = 2" "bond_l_max = -1" "use_bond needs bond_channels >= 1 and bond_l_max >= 0"
+refuse dipole_cross_channels dip "" "cross_channels = 0" "cross_channels = 1" "the dipole cross group is not implemented"
+# site_bond blocks (tensor_io.f90)
+refuse site_bond_before_readout dip "" "gap_beg tensor_readout" $'gap_beg site_bond\ngap_end\n\ngap_beg tensor_readout' \
+  "needs a tensor_readout block before it"
+refuse site_bond_without_use_bond dip "" "use_bond = .true." "use_bond = .false." "whose tensor_readout has use_bond = .false."
+refuse bond_type_range dip "" "bond_type = 1" "bond_type = 5" "bond_type must be between 1 and n_species**2"
+refuse bond_type_order dip "" "bond_type = 1" "bond_type = 2" "must come in bond_type order"
+refuse n_bond_wrong dip "" "n_bond = 24" "n_bond = 12" "site_bond n_bond ="
+refuse bond_n_columns dip "" $'n_columns = 1\n' $'n_columns = 2\n' "n_columns must be 1 for a dipole and 2 for a polarisability"
+refuse bond_files_missing dip "" "desc_sparse = 'gap/bond_dip_1.dat'"$'\n' "" "needs desc_sparse and alphas_sparse"
+refuse bond_sparse_layout dip "" "gap/bond_dip_1.dat" "gap/bond_alphas_dip_1.dat" "does not hold [bond | SOAP_i | SOAP_j]"
+refuse bond_soap_length_differs dip "" "gap/bond_dip_1.dat" "gap/bond_dip_3.dat" "share one SOAP length and one rcut"
+refuse bond_line_counts dip "" "gap/bond_dip_1.dat" "gap/bond_alphas_dip_3.dat" "line counts do not match"
+# soap_turbo and site_bond blocks against each other (read_files.f90, tensor_setup)
+refuse soap_local_properties dip "" "n_columns = 6" $'n_columns = 6\nhas_local_properties = .true.' \
+  "cannot have local properties"
+refuse soap_width_mismatch dip "" "l_max = 3" "l_max = 2" "desc_sparse has descriptor width"
+refuse site_bond_missing dip "" $'gap_beg site_bond\nbond_type = 4' $'gap_beg unused\nbond_type = 4' \
+  "use_bond needs one site_bond block per bond type"
+refuse bond_rcut_differs dip "" "rcut = 4.5" "rcut = 4.0" "share one SOAP length and one rcut"
+refuse dipole_soap_block dip "" "n_columns = 6" $'n_columns = 6\ndipole_model = .true.' \
+  "cannot be combined with a soap_turbo dipole block"
+# run settings a tensor model does not implement (tensor_setup)
+refuse md_mode dip "" "" "" "cannot be used for MD, MC or i-PI" md
+refuse mc_mode dip "" "" "" "cannot be used for MD, MC or i-PI" mc
+refuse nested_sampling dip "n_nested = 2" "" "" "nested sampling is not implemented"
+refuse do_ir dip "do_ir = .true." "" "" "experimental, IR and XPS terms are not implemented"
+refuse vdw_type dip "vdw_type = ts" "" "" "vdw_type and estat_method must be none"
+refuse dd_type dip "dd_type = legacy" "" "" "needs dd_type = none"
 exit $status

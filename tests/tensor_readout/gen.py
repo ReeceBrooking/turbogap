@@ -93,18 +93,21 @@ def main():
                                        f"alphas_sparse = '{G}alphas_e_{cs + 1}.dat'\n"))
 
     n_k1 = N_CROSS_CH * N_SP
-    for target, dim, n_cols in (('dipole', 3, N_CH * N_SP),
-                                ('polarisability', 6, 2 * N_CH * N_SP + n_k1 * (n_k1 + 1) // 2)):
-        tag = target[:3]
+    models = [('dip', 'dipole', 3, 0, N_CH * N_SP),
+              ('pol', 'polarisability', 6, N_CROSS_CH, 2 * N_CH * N_SP + n_k1 * (n_k1 + 1) // 2)]
+    if not SMALL:
+        # a polarisability model without the cross group
+        models.append(('pol0', 'polarisability', 6, 0, 2 * N_CH * N_SP))
+    for tag, target, dim, n_cross_ch, n_cols in models:
         n_cols_bond = dim // 3
         # bond_l_max 2, except 3 for the full-size polarisability model, so the
         # end-to-end test covers an order other than 2 (the --small regression
         # models keep 2)
-        bond_l_max = 3 if dim == 6 and not SMALL else 2
+        bond_l_max = 3 if tag == 'pol' and not SMALL else 2
         n_bond = N_BOND_CH * N_BOND_CH * N_SP * (bond_l_max + 1)
         with open(f'{G}{tag}.gap', 'w') as f:
             f.write(f"gap_beg tensor_readout\ntarget = {target}\nrcut = {RC_READ}\nn_channels = {N_CH}\n"
-                    f"cross_channels = {0 if dim == 3 else N_CROSS_CH}\nspecies_pairs = .true.\n"
+                    f"cross_channels = {n_cross_ch}\nspecies_pairs = .true.\n"
                     f"use_soap = .true.\nuse_2b = .false.\nuse_3b = .false.\nuse_bond = .true.\n"
                     f"bond_channels = {N_BOND_CH}\nbond_l_max = {bond_l_max}\ngap_end\n\n")
             for cs in range(N_SP):
@@ -123,7 +126,7 @@ def main():
                         f"desc_sparse = '{G}bond_{tag}_{bt}.dat'\n"
                         f"alphas_sparse = '{G}bond_alphas_{tag}_{bt}.dat'\ngap_end\n\n")
 
-    for tag in ('energy', 'dip', 'pol'):
+    for tag in ['energy'] + [m[0] for m in models]:
         with open(f'input_{tag}', 'w') as f:
             f.write(f"atoms_file = 'atoms.xyz'\npot_file = '{G}{tag}.gap'\nn_species = 2\n"
                     f"species = C O\nmasses = 12.01 15.99\n")
