@@ -536,7 +536,7 @@ Makes the file a dipole or polarisability model: what is predicted and the geome
 | `radial` |  |  |  | Radial basis the model was fitted with. Only chebyshev_warped is implemented; the keyword is read so that a model fitted with anything else is refused. |  |
 | `rcut` |  |  | A | Cutoff radius of the readout geometry: neighbours closer than this contribute to an atom's readout. It can differ from the SOAP cutoff. |  |
 | `species` |  |  |  | The species the model was fitted with, in the fit's order. They must match the species of the input file, in the same order; a model with a different list is refused. |  |
-| `species_pairs` |  |  |  | Whether the readout channels are split by neighbour species. Only the split form is implemented; off is refused. |  |
+| `species_pairs` |  |  |  | Whether the readout channels are split by neighbour species. Only true is implemented; false is refused. |  |
 | `target` |  |  |  | What the model predicts: dipole (3 numbers per frame) or polarisability (6 numbers, in the order xx yy zz xy yz zx). The tensor_readout block must come before the soap_turbo blocks of the file. | see `n_channels` |
 | `unit_vector` |  |  |  | Whether the readout uses unit bond vectors. Only true is implemented; false is refused. |  |
 | `use_2b` |  |  |  | Whether the model has a two-body (radial distribution) site model. Not implemented: a model with use_2b = .true. is refused. |  |

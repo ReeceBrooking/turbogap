@@ -170,13 +170,17 @@ contains
                call turbogap_abort()
             end if
             !> @kw species_pairs
-            !> Whether the readout channels are split by neighbour species. Only the split form is
-            !> implemented; off is refused.
+            !> Whether the readout channels are split by neighbour species. Only true is implemented;
+            !> false is refused.
          else if (keyword == "species_pairs") then
             backspace (unit)
-            read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_string
-            if (tensor_string == "off") then
-               write (*, *) "ERROR: tensor_readout species_pairs = off is not implemented"
+            read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_logical
+            if (iostatus /= 0) then
+               write (*, *) "ERROR: tensor_readout species_pairs must be a logical (.true. or .false.)"
+               call turbogap_abort()
+            end if
+            if (.not. tensor_logical) then
+               write (*, *) "ERROR: tensor_readout species_pairs = false is not implemented"
                call turbogap_abort()
             end if
             !> @kw unit_vector

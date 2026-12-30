@@ -3283,7 +3283,7 @@ contains
       if (every .or. gap_only) then
          write (*, '(A)') '  species_pairs'
          write (*, '(A)') '      Whether the readout channels are split by neighbour species. Only'
-         write (*, '(A)') '      the split form is implemented; off is refused.'
+         write (*, '(A)') '      true is implemented; false is refused.'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then

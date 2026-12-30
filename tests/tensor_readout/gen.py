@@ -66,7 +66,7 @@ for target, D, K in (('dipole', 3, C*T), ('polarisability', 6, 2*C*T + (CX*T)*(C
     KB = D//3
     with open(f'{G}{tag}.gap', 'w') as f:
         f.write(f"gap_beg tensor_readout\ntarget = {target}\nrcut = {RC_READ}\nn_channels = {C}\n"
-                f"cross_channels = {0 if D == 3 else CX}\nuse_soap = .true.\nuse_2b = .false.\nuse_3b = .false.\n"
+                f"cross_channels = {0 if D == 3 else CX}\nspecies_pairs = .true.\nuse_soap = .true.\nuse_2b = .false.\nuse_3b = .false.\n"
                 f"use_bond = .true.\nbond_channels = {CB}\nbond_l_max = {LB}\ngap_end\n\n")
         for cs in range(T):
             np.savetxt(f'{G}alphas_{tag}_{cs+1}.dat', rng.random((M, K))-0.5, fmt='%.17e')
