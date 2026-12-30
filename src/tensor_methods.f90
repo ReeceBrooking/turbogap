@@ -21,7 +21,7 @@
 module tensor_methods
 
    use kinds, only: dp
-   use types, only: model_dipole, model_polarisability, bond_lmax
+   use types, only: model_dipole, model_polarisability
    use soap_turbo_angular, only: get_plm_array
    use soap_turbo_functions, only: get_preflm
 
@@ -313,7 +313,8 @@ contains
 !      a, c = 1 .. C     radial channels, C = n_channels (argument: the model's
 !                        bond_channels, passed in by the caller)
 !      t    = 1 .. T     species of neighbour k, T = n_species
-!      l    = 0 .. L     Legendre order, L = bond_lmax        (types.f90)
+!      l    = 0 .. L     Legendre order, L = l_max (argument: the model's
+!                        bond_l_max)
 !                        P_l is element l + 1 of legendre_polynomials' output
 !
 !    R is radial_basis at THIS rcut with C channels; cos theta_jik is the dot
@@ -349,7 +350,7 @@ contains
 !
 !      A(l) = sum_m w_m (l-m)!/(l+m)! Re[ Y_lm(u_j) C_lm ]
 !
-!    This holds for any bond_lmax, not only 2.
+!    This holds for any l_max.
 !
 !    C includes k = j, which the formula excludes. Bond j's own term is
 !    R_c(r_j) * P_l(1) = R_c(r_j) for every l, so it is subtracted from the
@@ -362,13 +363,13 @@ contains
 !    to the answer, and scaling to unit length would blow it up. For such a
 !    bond, and only then, the sum over k is done directly, as the formula is
 !    written. This is rare, so the cost stays linear in the number of bonds.
-   subroutine get_bond_descriptors(rjs, xyz, neighbor_species, n_species, rcut, n_channels, n_bonds, bond_entry, b)
+   subroutine get_bond_descriptors(rjs, xyz, neighbor_species, n_species, rcut, n_channels, l_max, n_bonds, bond_entry, b)
 
       implicit none
 
 !   Input variables
       real(dp), intent(in) :: rjs(:), xyz(:, :), rcut
-      integer, intent(in) :: neighbor_species(:), n_species, n_channels
+      integer, intent(in) :: neighbor_species(:), n_species, n_channels, l_max
 !   Output variables
       integer, intent(out) :: n_bonds, bond_entry(:)
       real(dp), intent(out) :: b(:, :)
@@ -376,17 +377,18 @@ contains
 !   Per bond: radial basis, unit vector, species, harmonics. Sized for the
 !   whole slice, so nothing is allocated here; only the first n_bonds are used.
 !   The (l, m) index is soap_turbo's: k = 1 + l*(l+1)/2 + m, m = 0 .. l.
-      integer, parameter :: k_max = (bond_lmax + 1)*(bond_lmax + 2)/2
       real(dp) :: radial(1:n_channels, 1:size(rjs)), u(1:3, 1:size(rjs))
-      integer :: species(1:size(rjs)), l_of(1:k_max), m_of(1:k_max)
-      complex(dp) :: Y(1:k_max, 1:size(rjs)), coeff(1:k_max, 1:n_channels, 1:n_species), eim(0:bond_lmax), e1
-      real(dp) :: plm(1:k_max), preflm(1:k_max), wlm(1:k_max)
+      integer :: species(1:size(rjs)), l_of(1:(l_max + 1)*(l_max + 2)/2), m_of(1:(l_max + 1)*(l_max + 2)/2)
+      complex(dp) :: Y(1:(l_max + 1)*(l_max + 2)/2, 1:size(rjs)), coeff(1:(l_max + 1)*(l_max + 2)/2, 1:n_channels, 1:n_species)
+      complex(dp) :: eim(0:l_max), e1
+      real(dp) :: plm(1:(l_max + 1)*(l_max + 2)/2), preflm(1:(l_max + 1)*(l_max + 2)/2), wlm(1:(l_max + 1)*(l_max + 2)/2)
 !   The sum over k for one bond j. Index order (l, t, c) is the order the
 !   descriptor index runs in, so A is copied into b as it lies in memory.
-      real(dp) :: A(1:bond_lmax + 1, 1:n_species, 1:n_channels)
-      real(dp) :: norm_a, norm_r, small_sum, x, phi, P(1:bond_lmax + 1), pi
-      integer :: j, k, jb, c, t, a_ch, idx, n_a, l, m
+      real(dp) :: A(1:l_max + 1, 1:n_species, 1:n_channels)
+      real(dp) :: norm_a, norm_r, small_sum, x, phi, P(1:l_max + 1), pi
+      integer :: j, k, jb, c, t, a_ch, idx, n_a, l, m, k_max
 
+      k_max = (l_max + 1)*(l_max + 2)/2
       n_bonds = 0
       do j = 2, size(rjs)
          if (rjs(j) < rcut) then
@@ -397,9 +399,9 @@ contains
 
 !   w_m (l-m)!/(l+m)! for each (l, m), from soap_turbo's normalisation
       pi = dacos(-1.d0)
-      call get_preflm(preflm, bond_lmax)
+      call get_preflm(preflm, l_max)
       k = 0
-      do l = 0, bond_lmax
+      do l = 0, l_max
          do m = 0, l
             k = k + 1
             l_of(k) = l
@@ -420,10 +422,10 @@ contains
 !       P_lm = 0 for every m > 0, so any value will do; atan2(0, 0) = 0.
          x = max(-1.d0, min(1.d0, u(3, jb)))
          phi = datan2(u(2, jb), u(1, jb))
-         call get_plm_array(plm, bond_lmax, x)
+         call get_plm_array(plm, l_max, x)
          e1 = cmplx(dcos(phi), dsin(phi), kind=dp)
          eim(0) = (1.d0, 0.d0)
-         do m = 1, bond_lmax
+         do m = 1, l_max
             eim(m) = eim(m - 1)*e1
          end do
          do k = 1, k_max
@@ -460,7 +462,7 @@ contains
             do k = 1, n_bonds
                if (k == jb) cycle
                x = max(-1.d0, min(1.d0, dot_product(u(:, jb), u(:, k))))
-               call legendre_polynomials(x, bond_lmax, P)
+               call legendre_polynomials(x, l_max, P)
                do c = 1, n_channels
                   A(:, species(k), c) = A(:, species(k), c) + radial(c, k)*P
                end do

@@ -23,8 +23,7 @@ N_SP = 2                             # species C, O
 N_MAX, L_MAX = (2, 2) if SMALL else (3, 3)
 N_SOAP = (N_SP * N_MAX) * (N_SP * N_MAX + 1) // 2 * (L_MAX + 1)
 RC_SOAP, RC_READ, RC_BOND = 3.5, 3.0, 4.5
-N_CH, N_CROSS_CH, N_BOND_CH, BOND_L_MAX = 3, 2, 2, 2
-N_BOND = N_BOND_CH * N_BOND_CH * N_SP * (BOND_L_MAX + 1)
+N_CH, N_CROSS_CH, N_BOND_CH = 3, 2, 2
 N_SPARSE = 3 if SMALL else 9
 BOX = 6.0
 N_ATOMS = 12
@@ -98,23 +97,28 @@ def main():
                                 ('polarisability', 6, 2 * N_CH * N_SP + n_k1 * (n_k1 + 1) // 2)):
         tag = target[:3]
         n_cols_bond = dim // 3
+        # bond_l_max 2, except 3 for the full-size polarisability model, so the
+        # end-to-end test covers an order other than 2 (the --small regression
+        # models keep 2)
+        bond_l_max = 3 if dim == 6 and not SMALL else 2
+        n_bond = N_BOND_CH * N_BOND_CH * N_SP * (bond_l_max + 1)
         with open(f'{G}{tag}.gap', 'w') as f:
             f.write(f"gap_beg tensor_readout\ntarget = {target}\nrcut = {RC_READ}\nn_channels = {N_CH}\n"
                     f"cross_channels = {0 if dim == 3 else N_CROSS_CH}\nspecies_pairs = .true.\n"
                     f"use_soap = .true.\nuse_2b = .false.\nuse_3b = .false.\nuse_bond = .true.\n"
-                    f"bond_channels = {N_BOND_CH}\nbond_l_max = {BOND_L_MAX}\ngap_end\n\n")
+                    f"bond_channels = {N_BOND_CH}\nbond_l_max = {bond_l_max}\ngap_end\n\n")
             for cs in range(N_SP):
                 np.savetxt(f'{G}alphas_{tag}_{cs + 1}.dat', rng.random((N_SPARSE, n_cols)) - 0.5, fmt='%.17e')
                 f.write(soap_block(cs + 1, f"n_columns = {n_cols}\ndesc_sparse = '{G}Qs_{cs + 1}.dat'\n"
                                            f"alphas_sparse = '{G}alphas_{tag}_{cs + 1}.dat'\n"))
             for bt in range(1, N_SP * N_SP + 1):
                 m = 1 + (bt + 1) // 2 if SMALL else 5 + bt   # blocks of different sizes
-                q = np.vstack([unit_columns(rng.random((N_BOND, m)) - 0.5),
+                q = np.vstack([unit_columns(rng.random((n_bond, m)) - 0.5),
                                unit_columns(rng.random((N_SOAP, m))),
                                unit_columns(rng.random((N_SOAP, m)))])
                 dump(f'bond_{tag}_{bt}.dat', q)
                 np.savetxt(f'{G}bond_alphas_{tag}_{bt}.dat', rng.random((m, n_cols_bond)) - 0.5, fmt='%.17e')
-                f.write(f"gap_beg site_bond\nbond_type = {bt}\nrcut = {RC_BOND}\nn_bond = {N_BOND}\n"
+                f.write(f"gap_beg site_bond\nbond_type = {bt}\nrcut = {RC_BOND}\nn_bond = {n_bond}\n"
                         f"zeta = 2\ndelta = 0.3\nn_columns = {n_cols_bond}\n"
                         f"desc_sparse = '{G}bond_{tag}_{bt}.dat'\n"
                         f"alphas_sparse = '{G}bond_alphas_{tag}_{bt}.dat'\ngap_end\n\n")

@@ -14,7 +14,7 @@
 module turbogap_tensor
 
    use kinds, only: dp
-   use types, only: input_parameters, tensor_readout, soap_turbo, model_energy, model_polarisability, bond_lmax
+   use types, only: input_parameters, tensor_readout, soap_turbo, model_energy, model_polarisability
    use turbogap_comm, only: comm_t, comm_bcast, comm_sum_all
    use turbogap_structure, only: state_t
    use turbogap_domain, only: domain_t, neighbors_t
@@ -74,6 +74,7 @@ contains
          call comm_bcast(comm, readout%n_channels)
          call comm_bcast(comm, readout%cross_channels)
          call comm_bcast(comm, readout%bond_channels)
+         call comm_bcast(comm, readout%bond_l_max)
          call get_readout_sizes(readout, model%n_species)
 
 !        Each soap_turbo block: Qs, delta and zeta were sent with the rest of
@@ -481,7 +482,7 @@ contains
 !   Sized once for the atom with the most neighbours, instead of once per atom
       n_max = maxval(n_neigh)
       allocate (bond_entry(1:n_max), keep(1:n_max))
-      allocate (b(1:readout%bond_channels**2*n_species*(bond_lmax + 1), 1:n_max))
+      allocate (b(1:readout%bond_channels**2*n_species*(readout%bond_l_max + 1), 1:n_max))
       allocate (b_keep(1:size(b, 1), 1:n_max))
       allocate (kernel_j_keep(1:n_sparse_max, 1:n_max))
       allocate (t(1:size(g, 2), 1:n_max))
@@ -497,7 +498,7 @@ contains
          end if
 !       Atom i owns entries off+1 .. off+n; entry off+1 is the atom itself
          call get_bond_descriptors(rjs(off + 1:off + n), xyz(:, off + 1:off + n), neighbor_species(off + 1:off + n), n_species, &
-                                   rcut, readout%bond_channels, n_bonds, bond_entry, b)
+                                   rcut, readout%bond_channels, readout%bond_l_max, n_bonds, bond_entry, b)
          do ib = 1, readout%n_bond_blocks
             associate (blk => readout%bond(ib))
                if (blk%central_species /= centre_species(i)) cycle

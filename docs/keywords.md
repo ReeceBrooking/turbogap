@@ -529,7 +529,7 @@ Makes the file a dipole or polarisability model: what is predicted and the geome
 | Keyword | Type | Default | Units | Description | Depends on |
 | --- | --- | --- | --- | --- | --- |
 | `bond_channels` | integer |  |  | Number of radial channels of the bond descriptor. Only needed when the file has site_bond blocks. | see `n_bond` |
-| `bond_l_max` | integer |  |  | Legendre order of the bond descriptor. Only needed when the file has site_bond blocks; it must be the order this build implements (bond_lmax in types.f90). | see `bond_channels`; see `n_bond` |
+| `bond_l_max` | integer |  |  | Legendre order of the bond descriptor, a whole number >= 0. Only needed when the file has site_bond blocks. | see `bond_channels`; see `n_bond` |
 | `cross_channels` | integer | `0` |  | Number of radial channels of the cross group of a polarisability model; it cannot exceed n_channels. Must be 0 for a dipole model. | see `n_channels` |
 | `cross_l_max` | integer |  |  | Legendre order of the 3b site model's angular kernel. Only written in a file with a 3b site model (use_3b = true), which this build refuses. | see `use_3b` |
 | `cutoff_function` | string | `cosine2` |  | Cutoff function the model was fitted with. Only cosine2 (the squared cosine) is implemented; the keyword is read so that a model fitted with anything else is refused. |  |

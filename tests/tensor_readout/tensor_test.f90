@@ -47,6 +47,7 @@ program tensor_test
    real(dp) :: g1g(1:3, 1:1), g2g(1:6, 1:2), b12(1:12, 1:2), ea(1:2), eb(1:2), pl(1:3), want12(1:12, 1:2)
    real(dp) :: bb2(1:2, 1:2), kj2(1:2, 1:2), t2(1:2, 1:2), soap_store5(1:2, 1:5), cos12
    integer :: ia, ic, il
+   real(dp) :: pl4(1:4), b16(1:16, 1:2), want16(1:16, 1:2), b4(1:4, 1:2)
 
    write (*, *) "Unit checks for the tensor routines"
    write (*, *)
@@ -151,7 +152,7 @@ program tensor_test
 ! Before normalising, entry (a, c, t=2, l) = R_a * R_c * P_l and the t = 1
 ! entries are zero. Normalising removes the overall factor, so the expected
 ! numbers below are written with R/0.5: squared length 0.625 * 0.625 * 1.25.
-   call get_bond_descriptors(nb_rjs, nb_xyz, nb_species, 2, 4.d0, 4, n_bonds, bond_entry, b)
+   call get_bond_descriptors(nb_rjs, nb_xyz, nb_species, 2, 4.d0, 4, 2, n_bonds, bond_entry, b)
    call check_int("get_bond_descriptors: number of bonds", n_bonds, 2)
    call check_int("get_bond_descriptors: first bond is list entry", bond_entry(1), 2)
    call check_int("get_bond_descriptors: second bond is list entry", bond_entry(2), 3)
@@ -205,6 +206,7 @@ program tensor_test
    readout%n_dim = 3
    readout%n_bond_blocks = 1
    readout%bond_channels = 4
+   readout%bond_l_max = 2
    allocate (readout%bond(1:1))
    readout%bond(1)%central_species = 1
    readout%bond(1)%neighbor_species = 2
@@ -215,7 +217,7 @@ program tensor_test
    readout%bond(1)%zeta = 2.d0
    allocate (readout%bond(1)%Qb(1:96, 1:1), readout%bond(1)%Qi(1:2, 1:1), readout%bond(1)%Qj(1:2, 1:1), &
              readout%bond(1)%alphas(1:1, 1:1))
-   call get_bond_descriptors(nb_rjs, nb_xyz, nb_species, 2, 4.d0, 4, n_bonds, bond_entry, b)
+   call get_bond_descriptors(nb_rjs, nb_xyz, nb_species, 2, 4.d0, 4, 2, n_bonds, bond_entry, b)
    readout%bond(1)%Qb(:, 1) = b(:, 1)
    readout%bond(1)%Qi(:, 1) = [1.d0, 0.d0]
    readout%bond(1)%Qj(:, 1) = [0.d0, 1.d0]
@@ -298,7 +300,7 @@ program tensor_test
 ! get_bond_descriptors: Bond descriptors, an atom with a single bond: no other bond, so the
 ! descriptor is a column of zeros
    b = 9.d0
-   call get_bond_descriptors([0.d0, 2.d0], reshape([0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0], [3, 2]), [1, 2], 2, 4.d0, 4, &
+   call get_bond_descriptors([0.d0, 2.d0], reshape([0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0], [3, 2]), [1, 2], 2, 4.d0, 4, 2, &
                              n_bonds, bond_entry, b)
    call check_int("get_bond_descriptors: single bond: number of bonds", n_bonds, 1)
    call check_real("get_bond_descriptors: single bond: column of zeros", [maxval(dabs(b(:, 1)))], [0.d0])
@@ -307,11 +309,11 @@ program tensor_test
 ! get_bond_descriptors check
 ! with a third neighbour, species 1, at r = 5 along +z. Not a bond: two bonds,
 ! with the descriptors of that check.
-   call get_bond_descriptors(nb_rjs, nb_xyz, nb_species, 2, 4.d0, 4, n_bonds, bond_entry, b_ref)
+   call get_bond_descriptors(nb_rjs, nb_xyz, nb_species, 2, 4.d0, 4, 2, n_bonds, bond_entry, b_ref)
    b = 9.d0
    call get_bond_descriptors([0.d0, 2.d0, 2.d0, 5.d0], &
                              reshape([0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0, 0.d0, 5.d0], [3, 4]), &
-                             [1, 2, 2, 1], 2, 4.d0, 4, n_bonds, bond_entry4, b)
+                             [1, 2, 2, 1], 2, 4.d0, 4, 2, n_bonds, bond_entry4, b)
    call check_int("get_bond_descriptors: neighbour beyond rcut: number of bonds", n_bonds, 2)
    call check_int("get_bond_descriptors: neighbour beyond rcut: bonds are entries 2, 3", &
                   bond_entry4(1)*10 + bond_entry4(2), 23)
@@ -329,7 +331,7 @@ program tensor_test
    s2 = 1.d0/dsqrt(2.d0)
    call get_bond_descriptors([0.d0, 2.d0, 2.d0, 2.d0], &
                              reshape([0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 2.d0*s2, 2.d0*s2, 0.d0], [3, 4]), &
-                             [1, 2, 2, 1], 2, 4.d0, 1, n_bonds, bond_entry4, b6)
+                             [1, 2, 2, 1], 2, 4.d0, 1, 2, n_bonds, bond_entry4, b6)
    call check_real("get_bond_descriptors: two species: bond along x", b6(:, 1), &
                    [1.d0, s2, 0.25d0, 1.d0, 0.d0, -0.5d0]/dsqrt(2.8125d0))
    call check_real("get_bond_descriptors: two species: bond along y", b6(:, 2), b6(:, 1))
@@ -346,7 +348,7 @@ program tensor_test
 ! (0, 0, 0, P_0, P_1, P_2) at cos = 0.5: (0, 0, 0, 1, 0.5, -0.125) / 1.125.
    call get_bond_descriptors([0.d0, 2.d0, 3.99d0], &
                              reshape([0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0, 0.5d0*3.99d0, 0.5d0*dsqrt(3.d0)*3.99d0, 0.d0], &
-                                     [3, 3]), [1, 2, 2], 2, 4.d0, 1, n_bonds, bond_entry, b_far)
+                                     [3, 3]), [1, 2, 2], 2, 4.d0, 1, 2, n_bonds, bond_entry, b_far)
    call check_real("get_bond_descriptors: other bond at the cutoff (direct sum)", b_far(:, 1), &
                    [0.d0, 0.d0, 0.d0, 1.d0, 0.5d0, -0.125d0]/1.125d0)
    call check_real("get_bond_descriptors: the bond at the cutoff itself", b_far(:, 2), &
@@ -405,13 +407,14 @@ program tensor_test
 ! Total: 0.25*(2, 0.72, 1.44) = (0.5, 0.18, 0.36).
    call get_bond_descriptors([0.d0, 2.d0, 2.d0, 2.d0], &
                              reshape([0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0, 0.d0, 2.d0], [3, 4]), &
-                             [1, 2, 2, 1], 2, 4.d0, 4, n_bonds, bond_entry4, b_xz)
+                             [1, 2, 2, 1], 2, 4.d0, 4, 2, n_bonds, bond_entry4, b_xz)
    deallocate (readout%bond)
    allocate (readout%bond(1:2))
    readout%model_type = model_dipole
    readout%n_dim = 3
    readout%n_bond_blocks = 2
    readout%bond_channels = 4
+   readout%bond_l_max = 2
    readout%bond(:)%central_species = 1
    readout%bond(1)%neighbor_species = 2
    readout%bond(2)%neighbor_species = 1
@@ -534,9 +537,32 @@ program tensor_test
       end do
    end do
    call get_bond_descriptors([0.d0, 1.d0, 2.d0], reshape([0.d0, 0.d0, 0.d0, ug, 2.d0*[3.d0, 6.d0, 2.d0]/7.d0], [3, 3]), &
-                             [1, 1, 1], 1, 4.d0, 2, n_bonds, bond_entry, b12)
+                             [1, 1, 1], 1, 4.d0, 2, 2, n_bonds, bond_entry, b12)
    call check_real("get_bond_descriptors: generic: bond 1 (r = 1)", b12(:, 1), want12(:, 1))
    call check_real("get_bond_descriptors: generic: bond 2 (r = 2)", b12(:, 2), want12(:, 2))
+
+! get_bond_descriptors: the same two bonds at l_max = 3 and l_max = 0. 2*2*1*4 = 16
+! entries, index (a-1)*8 + (c-1)*4 + l + 1, with P_3 = (5x**3 - 3x)/2 written
+! out here rather than taken from legendre_polynomials; at l_max = 0 only P_0 = 1
+! is left, so each entry is the product of the two radial unit vectors.
+   pl4 = [1.d0, cos12, 0.5d0*(3.d0*cos12**2 - 1.d0), 0.5d0*(5.d0*cos12**3 - 3.d0*cos12)]
+   pl4 = pl4/dsqrt(sum(pl4**2))
+   do ia = 1, 2
+      do ic = 1, 2
+         do il = 1, 4
+            want16((ia - 1)*8 + (ic - 1)*4 + il, 1) = ea(ia)*eb(ic)*pl4(il)
+            want16((ia - 1)*8 + (ic - 1)*4 + il, 2) = eb(ia)*ea(ic)*pl4(il)
+         end do
+      end do
+   end do
+   call get_bond_descriptors([0.d0, 1.d0, 2.d0], reshape([0.d0, 0.d0, 0.d0, ug, 2.d0*[3.d0, 6.d0, 2.d0]/7.d0], [3, 3]), &
+                             [1, 1, 1], 1, 4.d0, 2, 3, n_bonds, bond_entry, b16)
+   call check_real("get_bond_descriptors: l_max = 3: bond 1", b16(:, 1), want16(:, 1))
+   call check_real("get_bond_descriptors: l_max = 3: bond 2", b16(:, 2), want16(:, 2))
+   call get_bond_descriptors([0.d0, 1.d0, 2.d0], reshape([0.d0, 0.d0, 0.d0, ug, 2.d0*[3.d0, 6.d0, 2.d0]/7.d0], [3, 3]), &
+                             [1, 1, 1], 1, 4.d0, 2, 0, n_bonds, bond_entry, b4)
+   call check_real("get_bond_descriptors: l_max = 0: bond 1", b4(:, 1), [ea(1)*eb(1), ea(1)*eb(2), ea(2)*eb(1), ea(2)*eb(2)])
+   call check_real("get_bond_descriptors: l_max = 0: bond 2", b4(:, 2), [eb(1)*ea(1), eb(1)*ea(2), eb(2)*ea(1), eb(2)*ea(2)])
 
 ! get_bond_scalars: Bond scalars, two bonds, delta = 3, zeta = 3, kernels between 0 and 1.
 ! Sparse bonds Qb = (1,0), (0,1); centre kernels (0.5, 1); neighbour kernels

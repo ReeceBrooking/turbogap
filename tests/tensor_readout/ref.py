@@ -12,8 +12,6 @@ import sys
 
 import numpy as np
 
-BOND_LMAX = 2   # bond_lmax in types.f90
-
 
 def read_gap(path):
     """The blocks of a .gap file as (block type, {keyword: value string})."""
@@ -85,6 +83,7 @@ def main():
     n_ch = int(readout['n_channels'])
     n_cross_ch = int(readout['cross_channels'])
     n_bond_ch = int(readout.get('bond_channels', 0))
+    bond_l_max = int(readout.get('bond_l_max', 0))
 
     lattice, species, pos = read_atoms('atoms.xyz')
     names = soap_blocks[0]['species'].split()
@@ -141,15 +140,16 @@ def main():
         if not bond_blocks:
             continue
         rc_bond = float(bond_blocks[0]['rcut'])
-        n_bond = n_bond_ch * n_bond_ch * n_sp * (BOND_LMAX + 1)
+        n_bond = n_bond_ch * n_bond_ch * n_sp * (bond_l_max + 1)
         bonds = neighbours(i, rc_bond)
         for jb, (j, uj, rj) in enumerate(bonds):
-            a = np.zeros((n_bond_ch, n_sp, BOND_LMAX + 1))
+            a = np.zeros((n_bond_ch, n_sp, bond_l_max + 1))
             for kb, (k, uk, rk) in enumerate(bonds):
                 if kb == jb:
                     continue
                 x = np.clip(uj @ uk, -1, 1)
-                a[:, spec[k], :] += np.outer(radial(rk, rc_bond, n_bond_ch), [1, x, 0.5 * (3 * x * x - 1)])
+                a[:, spec[k], :] += np.outer(radial(rk, rc_bond, n_bond_ch),
+                                                np.polynomial.legendre.legvander(x, bond_l_max))
             b = np.outer(radial(rj, rc_bond, n_bond_ch), a.reshape(-1)).reshape(-1)
             norm = np.linalg.norm(b)
             if norm > 0:

@@ -8,7 +8,7 @@
 module tensor_io
 
    use kinds, only: dp
-   use types, only: tensor_readout, model_energy, model_dipole, model_polarisability, bond_lmax
+   use types, only: tensor_readout, model_energy, model_dipole, model_polarisability
    use error, only: turbogap_abort
 
    implicit none
@@ -40,7 +40,7 @@ contains
       character*8, allocatable :: tensor_species(:)
       logical :: tensor_logical
       logical :: use_soap, use_2b, use_3b
-      integer :: n_flags, bond_l_max, cross_l_max
+      integer :: n_flags, cross_l_max
 
 !     A second block would replace settings the soap_turbo blocks already
 !     loaded against
@@ -53,7 +53,6 @@ contains
       use_2b = .false.
       use_3b = .false.
       n_flags = 0
-      bond_l_max = -1
       keyword = ""
       iostatus = 0
       do while (keyword /= "gap_end" .and. iostatus == 0)
@@ -117,13 +116,13 @@ contains
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%bond_channels
             call check_value(iostatus, "tensor_readout", keyword)
             !> @kw bond_l_max
-            !> Legendre order of the bond descriptor. Only needed when the file has site_bond blocks;
-            !> it must be the order this build implements (bond_lmax in types.f90).
+            !> Legendre order of the bond descriptor, a whole number >= 0. Only needed when the file has
+            !> site_bond blocks.
             !> @see bond_channels, n_bond
             !> @type integer
          else if (keyword == "bond_l_max") then
             backspace (unit)
-            read (unit, *, iostat=iostatus) cjunk, cjunk, bond_l_max
+            read (unit, *, iostat=iostatus) cjunk, cjunk, readout%bond_l_max
             call check_value(iostatus, "tensor_readout", keyword)
             !> @kw cross_l_max
             !> Legendre order of the 3b site model's angular kernel. Only written in a file with a 3b
@@ -266,9 +265,9 @@ contains
          write (*, *) "ERROR: a tensor model needs its SOAP site model; use_soap must be true"
          call turbogap_abort()
       end if
-      if (readout%use_bond .and. (readout%bond_channels < 1 .or. bond_l_max /= bond_lmax)) then
-         write (*, *) "ERROR: use_bond needs bond_channels >= 1 and bond_l_max =", bond_lmax, &
-            "(the order this build implements), got", readout%bond_channels, bond_l_max
+      if (readout%use_bond .and. (readout%bond_channels < 1 .or. readout%bond_l_max < 0)) then
+         write (*, *) "ERROR: use_bond needs bond_channels >= 1 and bond_l_max >= 0, got", readout%bond_channels, &
+            readout%bond_l_max
          call turbogap_abort()
       end if
       if (readout%model_type == model_dipole .and. readout%cross_channels /= 0) then
@@ -421,9 +420,10 @@ contains
             " and delta =", readout%bond(n)%delta
          call turbogap_abort()
       end if
-      if (n_bond /= readout%bond_channels**2*n_species*(bond_lmax + 1)) then
+      if (n_bond /= readout%bond_channels**2*n_species*(readout%bond_l_max + 1)) then
          write (*, *) "ERROR: site_bond n_bond =", n_bond, " but bond_channels =", readout%bond_channels, &
-            " gives bond descriptors of length", readout%bond_channels**2*n_species*(bond_lmax + 1)
+            " and bond_l_max =", readout%bond_l_max, " give bond descriptors of length", &
+            readout%bond_channels**2*n_species*(readout%bond_l_max + 1)
          call turbogap_abort()
       end if
       if (readout%bond(n)%n_columns /= readout%n_dim/3) then

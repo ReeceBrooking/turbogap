@@ -3233,9 +3233,8 @@ contains
       end if
       if (every .or. gap_only) then
          write (*, '(A)') '  bond_l_max                           [integer]'
-         write (*, '(A)') '      Legendre order of the bond descriptor. Only needed when the file has'
-         write (*, '(A)') '      site_bond blocks; it must be the order this build implements'
-         write (*, '(A)') '      (bond_lmax in types.f90).'
+         write (*, '(A)') '      Legendre order of the bond descriptor, a whole number >= 0. Only'
+         write (*, '(A)') '      needed when the file has site_bond blocks.'
          write (*, '(A)') '      -> see bond_channels, n_bond'
          write (*, '(A)') ''
       end if
