@@ -21,13 +21,13 @@ keyword in `src/read_files.f90` and regenerate with `make docs`.
 - [Output](#output) (20)
 - [GPU](#gpu) (5)
 
-**The potential (.gap) file** &mdash; 84 keywords
+**The potential (.gap) file** &mdash; 83 keywords
 
 - [soap_turbo](#soap-turbo) (41)
 - [distance_2b](#distance-2b) (7)
 - [angle_3b](#angle-3b) (9)
 - [core_pot](#core-pot) (3)
-- [tensor_readout](#tensor-readout) (16)
+- [tensor_readout](#tensor-readout) (15)
 - [site_bond](#site-bond) (8)
 
 # Keywords for the input file
@@ -531,7 +531,6 @@ Makes the file a dipole or polarisability model: what is predicted and the geome
 | `bond_channels` | integer |  |  | Number of radial channels of the bond descriptor. Only needed when the file has site_bond blocks. | see `n_bond` |
 | `bond_l_max` | integer |  |  | Legendre order of the bond descriptor, a whole number >= 0. Only needed when the file has site_bond blocks. | see `bond_channels`; see `n_bond` |
 | `cross_channels` | integer | `0` |  | Number of radial channels of the cross group of a polarisability model; it cannot exceed n_channels. Must be 0 for a dipole model. | see `n_channels` |
-| `cross_l_max` | integer |  |  | Legendre order of the 3b site model's angular kernel, a whole number >= 0. The polarisability cross group (cross_channels) does not use it; older fits write it in every model, newer ones only with a 3b site model (use_3b = true), which this build refuses. | see `use_3b` |
 | `cutoff_function` | string | `cosine2` |  | Cutoff function the model was fitted with. Only cosine2 (the squared cosine) is implemented; the keyword is read so that a model fitted with anything else is refused. |  |
 | `n_channels` | integer |  |  | Number of radial channels C of the readout geometry (warped Chebyshev polynomials times the cutoff function). | see `cross_channels` |
 | `radial` | string | `chebyshev_warped` |  | Radial basis the model was fitted with. Only chebyshev_warped is implemented; the keyword is read so that a model fitted with anything else is refused. |  |
