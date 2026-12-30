@@ -20,6 +20,7 @@
 
 module tensor_methods
 
+   use kinds, only: dp
    use types, only: model_dipole, model_polarisability, bond_lmax
    use error, only: turbogap_abort
 
@@ -43,11 +44,11 @@ contains
       implicit none
 
 !   Input variables
-      real*8, intent(in) :: r, rcut
+      real(dp), intent(in) :: r, rcut
 !   Output variables
-      real*8 :: fcut
+      real(dp) :: fcut
 !   Internal variables
-      real*8 :: pi
+      real(dp) :: pi
 
       pi = dacos(-1.d0)
       fcut = 0.5d0*(1.d0 + dcos((pi*r)/rcut))
@@ -69,13 +70,13 @@ contains
       implicit none
 
 !   Input variables
-      real*8, intent(in) :: r, rcut
+      real(dp), intent(in) :: r, rcut
       integer, intent(in) :: n_channels
 !   Output variables
-      real*8, intent(out) :: radial(1:n_channels)
+      real(dp), intent(out) :: radial(1:n_channels)
 !   Internal variables
       integer :: n
-      real*8 :: x
+      real(dp) :: x
       x = 2.d0*((r/rcut) - 1.d0)**2 - 1.d0
       radial(1) = 1.d0
       if (n_channels > 1) then
@@ -118,17 +119,17 @@ contains
       implicit none
 
 !   Input variables
-      real*8, intent(in) :: rjs(:), xyz(:, :), rcut
+      real(dp), intent(in) :: rjs(:), xyz(:, :), rcut
       integer, intent(in) :: n_neigh(:), neighbor_species(:), n_species, model_type, n_channels, cross_channels
 !   Output variables
-      real*8, intent(out) :: v(:, :, :)
+      real(dp), intent(out) :: v(:, :, :)
 !   Internal variables
       integer :: i, j, col, n, g, k, p, q, pair, n_cross
-      real*8 :: r_unit(1:3)
-      real*8 :: radial(1:n_channels)
-      real*8 :: geom(1:6, 1:2)
-      real*8 :: cross(1:3, cross_channels*n_species), a(1:3), b(1:3)
-      real*8 :: tr
+      real(dp) :: r_unit(1:3)
+      real(dp) :: radial(1:n_channels)
+      real(dp) :: geom(1:6, 1:2)
+      real(dp) :: cross(1:3, cross_channels*n_species), a(1:3), b(1:3)
+      real(dp) :: tr
 !   The cross group reads the first C_x of radial's C entries; the reader
 !   refuses C_x > C
 
@@ -213,12 +214,12 @@ contains
       implicit none
 
 !   Input variables
-      real*8, intent(in) :: soap(:, :), Qs(:, :), alphas(:, :), delta, zeta
+      real(dp), intent(in) :: soap(:, :), Qs(:, :), alphas(:, :), delta, zeta
 !   Output variables
-      real*8, intent(out) :: site_scalars(:, :)
+      real(dp), intent(out) :: site_scalars(:, :)
 !   Internal variables
       integer :: n_sites, n_sparse, n_soap, n_cols
-      real*8, allocatable :: Kmat(:, :)
+      real(dp), allocatable :: Kmat(:, :)
 
       site_scalars = 0.d0
       n_soap = size(soap, 1)
@@ -247,9 +248,9 @@ contains
       implicit none
 
 !   Input variables
-      real*8, intent(in) :: site_scalars(:, :), v(:, :, :)
+      real(dp), intent(in) :: site_scalars(:, :), v(:, :, :)
 !   In/out variables
-      real*8, intent(inout) :: tensor(:)
+      real(dp), intent(inout) :: tensor(:)
 !   Internal variables
       integer :: i
 
@@ -272,10 +273,10 @@ contains
       implicit none
 
 !   Input variables
-      real*8, intent(in) :: x
+      real(dp), intent(in) :: x
       integer, intent(in) :: l_max
 !   Output variables
-      real*8, intent(out) :: P(1:l_max + 1)
+      real(dp), intent(out) :: P(1:l_max + 1)
 !   Internal variables
       integer :: l
 
@@ -358,22 +359,22 @@ contains
       implicit none
 
 !   Input variables
-      real*8, intent(in) :: rjs(:), xyz(:, :), rcut
+      real(dp), intent(in) :: rjs(:), xyz(:, :), rcut
       integer, intent(in) :: neighbor_species(:), n_species, n_channels
 !   Output variables
       integer, intent(out) :: n_bonds, bond_entry(:)
-      real*8, intent(out) :: b(:, :)
+      real(dp), intent(out) :: b(:, :)
 !   Internal variables
 !   Per bond: radial basis, unit vector, species. Sized for the whole slice,
 !   so nothing is allocated here; only the first n_bonds entries are used.
-      real*8 :: radial(1:n_channels, 1:size(rjs)), u(1:3, 1:size(rjs))
+      real(dp) :: radial(1:n_channels, 1:size(rjs)), u(1:3, 1:size(rjs))
       integer :: species(1:size(rjs))
 !   Moments, per channel c and species t
-      real*8 :: M0(1:n_channels, 1:n_species), M1(1:3, 1:n_channels, 1:n_species), M2(1:6, 1:n_channels, 1:n_species)
+      real(dp) :: M0(1:n_channels, 1:n_species), M1(1:3, 1:n_channels, 1:n_species), M2(1:6, 1:n_channels, 1:n_species)
 !   The sum over k for one bond j. Index order (l, t, c) is the order the
 !   descriptor index runs in, so A is copied into b as it lies in memory.
-      real*8 :: A(1:bond_lmax + 1, 1:n_species, 1:n_channels)
-      real*8 :: w(1:6), norm_a, norm_r, small_sum, x, P(1:bond_lmax + 1)
+      real(dp) :: A(1:bond_lmax + 1, 1:n_species, 1:n_channels)
+      real(dp) :: w(1:6), norm_a, norm_r, small_sum, x, P(1:bond_lmax + 1)
       integer :: j, k, jb, c, t, a_ch, idx, n_a
 
       if (bond_lmax /= 2) then
@@ -478,12 +479,12 @@ contains
       implicit none
 
 !   Input variables
-      real*8, intent(in) :: r, xyz(1:3), rcut
+      real(dp), intent(in) :: r, xyz(1:3), rcut
       integer, intent(in) :: model_type
 !   Output variables
-      real*8, intent(out) :: g(:, :)
+      real(dp), intent(out) :: g(:, :)
 !   Internal variables
-      real*8 :: r_unit(1:3), cut
+      real(dp) :: r_unit(1:3), cut
 
       g = 0.d0
       cut = cosine_cutoff(r, rcut)
@@ -519,13 +520,13 @@ contains
       implicit none
 
 !   Input variables
-      real*8, intent(in) :: soap_store(:, :), Q(:, :)
+      real(dp), intent(in) :: soap_store(:, :), Q(:, :)
       integer, intent(in) :: atoms(:)
 !   Output variables
-      real*8, allocatable, intent(out) :: kernel(:, :)
+      real(dp), allocatable, intent(out) :: kernel(:, :)
 !   Internal variables
       integer :: n_soap, n_sparse, n_atoms, a
-      real*8, allocatable :: soap(:, :)
+      real(dp), allocatable :: soap(:, :)
 
       n_soap = size(Q, 1)
       n_sparse = size(Q, 2)
@@ -569,12 +570,12 @@ contains
       implicit none
 
 !   Input variables
-      real*8, intent(in) :: b(:, :), kernel_i(:), kernel_j(:, :), Qb(:, :), alphas(:, :), delta, zeta
+      real(dp), intent(in) :: b(:, :), kernel_i(:), kernel_j(:, :), Qb(:, :), alphas(:, :), delta, zeta
 !   Output variables
-      real*8, intent(out) :: t(:, :)
+      real(dp), intent(out) :: t(:, :)
 !   Internal variables
       integer :: n_bond, n_bonds, n_sparse, n_cols, j, power
-      real*8, allocatable :: Kmat(:, :)
+      real(dp), allocatable :: Kmat(:, :)
 
       n_bond = size(b, 1)
       n_bonds = size(b, 2)

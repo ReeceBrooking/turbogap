@@ -13,6 +13,7 @@
 ! soap_turbo dipole block of the energy code path (is_dipole_model).
 module turbogap_tensor
 
+   use kinds, only: dp
    use types, only: input_parameters, tensor_readout, soap_turbo, model_energy, model_polarisability, bond_lmax
    use turbogap_comm, only: comm_t, comm_bcast, comm_sum_all
    use turbogap_structure, only: state_t
@@ -44,7 +45,7 @@ module turbogap_tensor
 !   Ki(m, column) = q_i . Qi_m   for this rank's atoms of the block's central species
 !   Kj(m, column) = q_j . Qj_m   for the bond-end atoms of the block's neighbour species
    type bond_kernels
-      real*8, allocatable :: Ki(:, :), Kj(:, :)
+      real(dp), allocatable :: Ki(:, :), Kj(:, :)
    end type bond_kernels
 
 contains
@@ -228,11 +229,11 @@ contains
 
 !     The frame total: 3 numbers (dipole) or 6 (polarisability, Voigt order
 !     xx yy zz xy yz zx)
-      real*8 :: tensor(1:6)
+      real(dp) :: tensor(1:6)
 !     Readout geometry v(1:D, 1:K, i) of this rank's atoms, i = i_beg .. i_end
-      real*8, allocatable :: v(:, :, :)
+      real(dp), allocatable :: v(:, :, :)
 !     Bond model: SOAP vector of every atom of the frame, column = atom id
-      real*8, allocatable :: soap_store(:, :)
+      real(dp), allocatable :: soap_store(:, :)
       integer, allocatable :: i_beg_list(:)
       integer, allocatable :: i_end_list(:)
       integer, allocatable :: j_beg_list(:)
@@ -319,14 +320,14 @@ contains
 !     One frame of trajectory_out.xyz: species and positions, with the tensor in
 !     the header as dipole="..." or pol="...", the keys the TNEP Python reads.
       subroutine write_frame(t)
-         real*8, intent(in) :: t(:)
+         real(dp), intent(in) :: t(:)
          character(len=256) :: header
          logical :: write_property(1:size(params%write_property))
          logical :: write_array_property(1:size(params%write_array_property))
 !        write_extxyz takes these whether or not it writes them; none is written
-         real*8 :: no_sites(1:3, 1:1)
-         real*8 :: no_values(1:1)
-         real*8 :: no_virial(1:3, 1:3)
+         real(dp) :: no_sites(1:3, 1:1)
+         real(dp) :: no_values(1:1)
+         real(dp) :: no_virial(1:3, 1:3)
          logical :: no_fix(1:3, 1:1)
 !        Left unallocated: write_extxyz then writes no local-property columns
          logical, allocatable :: no_local_properties(:)
@@ -408,10 +409,10 @@ contains
 
 !   Input variables
       integer, intent(in) :: n_neigh(:), neighbors_list(:), neighbor_species(:), n_total_sites, n_species
-      real*8, intent(in) :: rjs(:), xyz(:, :), soap_store(:, :)
+      real(dp), intent(in) :: rjs(:), xyz(:, :), soap_store(:, :)
       type(tensor_readout), intent(in) :: readout
 !   In/out variables
-      real*8, intent(inout) :: tensor(:)
+      real(dp), intent(inout) :: tensor(:)
 !   Internal variables
       integer :: i, ib, m, jb, k, off, n, n_bonds, n_max, n_keep, n_local, n_sparse, n_sparse_max, atom, s
       integer, allocatable :: bond_entry(:), keep(:)
@@ -420,8 +421,8 @@ contains
 !   (end_species = 0: the atom is not the far end of any bond of this rank)
       integer, allocatable :: centre(:), centre_species(:), column_i(:), end_species(:), column_j(:), n_of_species(:)
       type(bond_kernels), allocatable :: kernels(:)
-      real*8, allocatable :: b(:, :), b_keep(:, :), kernel_j_keep(:, :), t(:, :)
-      real*8 :: g(1:readout%n_dim, 1:readout%n_dim/3), rcut
+      real(dp), allocatable :: b(:, :), b_keep(:, :), kernel_j_keep(:, :), t(:, :)
+      real(dp) :: g(1:readout%n_dim, 1:readout%n_dim/3), rcut
 
       if (readout%n_bond_blocks == 0) return
       n_local = size(n_neigh)
@@ -567,12 +568,12 @@ contains
 !   Input variables
       type(soap_turbo), intent(in) :: hyper
       integer, intent(in) :: n_total_sites, n_neigh0(:), neighbors_list0(:), which_atom, indices(1:3)
-      real*8, intent(in) :: rjs0(:), thetas0(:), phis0(:), v(:, :, :)
+      real(dp), intent(in) :: rjs0(:), thetas0(:), phis0(:), v(:, :, :)
       character*8, intent(in) :: xyz_species(:), xyz_species_supercell(:)
       logical, intent(in) :: all_atoms, do_timing
 !   In/out variables
-      real*8, intent(inout) :: tensor(:)
-      real*8, allocatable, intent(inout) :: soap_store(:, :)
+      real(dp), intent(inout) :: tensor(:)
+      real(dp), allocatable, intent(inout) :: soap_store(:, :)
 #ifndef _GPU
 !   Internal variables
 !   site(i), atom(i): position in the chunk and unit-cell atom id of the i-th
@@ -580,9 +581,9 @@ contains
       integer, allocatable :: site(:), atom(:), n_neigh(:), species(:, :), species_multiplicity(:)
       integer, allocatable :: species0(:, :), species_multiplicity0(:), species_multiplicity_supercell(:)
       logical, allocatable :: mask(:, :), mask0(:, :)
-      real*8, allocatable :: rjs(:), thetas(:), phis(:), soap(:, :), soap_cart_der(:, :, :)
-      real*8, allocatable :: site_scalars(:, :), v_sites(:, :, :)
-      real*8 :: rcut_max
+      real(dp), allocatable :: rjs(:), thetas(:), phis(:), soap(:, :), soap_cart_der(:, :, :)
+      real(dp), allocatable :: site_scalars(:, :), v_sites(:, :, :)
+      real(dp) :: rcut_max
       integer :: n_sites0, n_sites, n_atom_pairs, n_species, max_species_multiplicity
       integer :: i, j, k, i2, j2, k2
       logical :: wanted

@@ -7,6 +7,7 @@
 ! up to its "gap_end", on the unit read_gap_hypers has open.
 module tensor_io
 
+   use kinds, only: dp
    use types, only: tensor_readout, model_energy, model_dipole, model_polarisability, bond_lmax
    use error, only: turbogap_abort
 
@@ -30,7 +31,7 @@ contains
       integer, intent(in) :: unit
       character*8, intent(in) :: species_types(:)
       type(tensor_readout), intent(inout) :: readout
-      real*8, intent(inout) :: rcut_max
+      real(dp), intent(inout) :: rcut_max
       integer, intent(out) :: iostatus
 
       character*64 :: keyword
@@ -284,14 +285,14 @@ contains
       integer, intent(in) :: unit
       integer, intent(in) :: n_species
       type(tensor_readout), intent(inout) :: readout
-      real*8, intent(inout) :: rcut_max
+      real(dp), intent(inout) :: rcut_max
       integer, intent(out) :: iostatus
 
       character*64 :: keyword
       character*128 :: cjunk
       integer :: n, i, bond_type, n_bond
       character*1024 :: bond_file_desc, bond_file_alphas
-      real*8, allocatable :: bond_Qs(:, :)
+      real(dp), allocatable :: bond_Qs(:, :)
 
       if (.not. readout%is_tensor) then
          write (*, *) "ERROR: a site_bond block needs a tensor_readout block before it"
@@ -457,7 +458,7 @@ contains
       integer, intent(in) :: n_cols
 
 !   Output variables
-      real*8, allocatable, intent(out) :: alphas(:, :), Qs(:, :)
+      real(dp), allocatable, intent(out) :: alphas(:, :), Qs(:, :)
       integer, intent(out) :: n_sparse
 
 !   Internal variables

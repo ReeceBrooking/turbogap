@@ -8,6 +8,7 @@
 
 program tensor_test
 
+   use kinds, only: dp
    use types
    use tensor_methods
    use tensor_io, only: get_readout_sizes
@@ -16,35 +17,35 @@ program tensor_test
    implicit none
 
    type(tensor_readout) :: readout
-   real*8 :: radial(1:3), tensor(1:3), expected(1:6)
-   real*8 :: soap(1:2, 1:1), Qs(1:2, 1:2), alphas(1:2, 1:2), site_scalars(1:1, 1:2), v_small(1:3, 1:2, 1:1)
-   real*8, allocatable :: v(:, :, :)
+   real(dp) :: radial(1:3), tensor(1:3), expected(1:6)
+   real(dp) :: soap(1:2, 1:1), Qs(1:2, 1:2), alphas(1:2, 1:2), site_scalars(1:1, 1:2), v_small(1:3, 1:2, 1:1)
+   real(dp), allocatable :: v(:, :, :)
 !  One atom of species 1 with one neighbour of species 2 at distance 2 along +x.
 !  The first entry of the list is the atom itself, as TurboGAP stores it.
    integer :: n_neigh(1:1) = [2], neighbor_species(1:2) = [1, 2]
-   real*8 :: rjs(1:2) = [0.d0, 2.d0]
-   real*8 :: xyz(1:3, 1:2) = reshape([0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0], [3, 2])
+   real(dp) :: rjs(1:2) = [0.d0, 2.d0]
+   real(dp) :: xyz(1:3, 1:2) = reshape([0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0], [3, 2])
    integer :: n_failed = 0
 !  Bond model: one atom of species 1 with two neighbours of species 2, both at
 !  distance 2: one along +x and one along +y (so the angle between them is 90).
    integer :: nb_species(1:3) = [1, 2, 2], n_bonds, bond_entry(1:3)
-   real*8 :: nb_rjs(1:3) = [0.d0, 2.d0, 2.d0]
-   real*8 :: nb_xyz(1:3, 1:3) = reshape([0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0, 0.d0, 2.d0, 0.d0], [3, 3])
-   real*8 :: legendre(1:3), b(1:96, 1:3), norm, g1(1:3, 1:1), g2(1:6, 1:2)
-   real*8 :: bb(1:2, 1:1), qi(1:2), qj(1:2, 1:1), Qb(1:2, 1:2), Qi2(1:2, 1:2), Qj2(1:2, 1:2), t(1:2, 1:1)
+   real(dp) :: nb_rjs(1:3) = [0.d0, 2.d0, 2.d0]
+   real(dp) :: nb_xyz(1:3, 1:3) = reshape([0.d0, 0.d0, 0.d0, 2.d0, 0.d0, 0.d0, 0.d0, 2.d0, 0.d0], [3, 3])
+   real(dp) :: legendre(1:3), b(1:96, 1:3), norm, g1(1:3, 1:1), g2(1:6, 1:2)
+   real(dp) :: bb(1:2, 1:1), qi(1:2), qj(1:2, 1:1), Qb(1:2, 1:2), Qi2(1:2, 1:2), Qj2(1:2, 1:2), t(1:2, 1:1)
    integer :: nb_n_neigh(1:1) = [3], nb_list(1:3) = [1, 2, 3]
-   real*8 :: soap_store(1:2, 1:3)
+   real(dp) :: soap_store(1:2, 1:3)
 !  For the further checks of each routine (their comments give the inputs)
-   real*8 :: radial1(1:1), radial2(1:2), pi, cut1, x1, s2, b_ref(1:96, 1:3), b6(1:6, 1:3), b_far(1:6, 1:2)
-   real*8 :: v2(1:3, 1:4, 1:2), v7(1:6, 1:7, 1:1), tensor6(1:6)
-   real*8 :: kernel_ref(1:2, 1:2), b_xz(1:96, 1:4)
-   real*8, allocatable :: kernel(:, :)
+   real(dp) :: radial1(1:1), radial2(1:2), pi, cut1, x1, s2, b_ref(1:96, 1:3), b6(1:6, 1:3), b_far(1:6, 1:2)
+   real(dp) :: v2(1:3, 1:4, 1:2), v7(1:6, 1:7, 1:1), tensor6(1:6)
+   real(dp) :: kernel_ref(1:2, 1:2), b_xz(1:96, 1:4)
+   real(dp), allocatable :: kernel(:, :)
    integer :: bond_entry4(1:4), atoms0(1:0)
 !  Generic inputs: a direction with three different components, r = 1 (where
 !  the radial basis is not symmetric), zeta = delta = 3, unequal kernels
-   real*8 :: ug(1:3), uu(1:6), cg(1:2), v11(1:6, 1:11, 1:1), soap2(1:2, 1:2), s22(1:2, 1:2), v322(1:3, 1:2, 1:2)
-   real*8 :: g1g(1:3, 1:1), g2g(1:6, 1:2), b12(1:12, 1:2), ea(1:2), eb(1:2), pl(1:3), want12(1:12, 1:2)
-   real*8 :: bb2(1:2, 1:2), kj2(1:2, 1:2), t2(1:2, 1:2), soap_store5(1:2, 1:5), cos12
+   real(dp) :: ug(1:3), uu(1:6), cg(1:2), v11(1:6, 1:11, 1:1), soap2(1:2, 1:2), s22(1:2, 1:2), v322(1:3, 1:2, 1:2)
+   real(dp) :: g1g(1:3, 1:1), g2g(1:6, 1:2), b12(1:12, 1:2), ea(1:2), eb(1:2), pl(1:3), want12(1:12, 1:2)
+   real(dp) :: bb2(1:2, 1:2), kj2(1:2, 1:2), t2(1:2, 1:2), soap_store5(1:2, 1:5), cos12
    integer :: ia, ic, il
 
    write (*, *) "Unit checks for the tensor routines"
@@ -579,7 +580,7 @@ contains
 
    subroutine check_real(label, got, want)
       character(len=*), intent(in) :: label
-      real*8, intent(in) :: got(:), want(:)
+      real(dp), intent(in) :: got(:), want(:)
       logical :: ok
 !     all(... < tol), not maxval(...) < tol: maxval skips a NaN, while a
 !     comparison with a NaN is false, so a NaN fails here
