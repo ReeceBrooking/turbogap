@@ -3616,12 +3616,12 @@ footer {
 <td class="de">Number of radial channels of the cross group of a polarisability model; it cannot exceed n_channels. Must be 0 for a dipole model.</td>
 <td class="dp"><span class="dep">see <code>n_channels</code></span></td>
 </tr>
-<tr data-h="cross_l_max legendre order of the 3b site model&#x27;s angular kernel. only written in a file with a 3b site model (use_3b = true), which this build refuses." data-m="">
+<tr data-h="cross_l_max legendre order of the 3b site model&#x27;s angular kernel, a whole number &gt;= 0. the polarisability cross group (cross_channels) does not use it; older fits write it in every model, newer ones only with a 3b site model (use_3b = true), which this build refuses." data-m="">
 <td class="kw"><code>cross_l_max</code></td>
 <td class="ty">integer</td>
 <td class="df"></td>
 <td class="un"></td>
-<td class="de">Legendre order of the 3b site model&#x27;s angular kernel. Only written in a file with a 3b site model (use_3b = true), which this build refuses.</td>
+<td class="de">Legendre order of the 3b site model&#x27;s angular kernel, a whole number &gt;= 0. The polarisability cross group (cross_channels) does not use it; older fits write it in every model, newer ones only with a 3b site model (use_3b = true), which this build refuses.</td>
 <td class="dp"><span class="dep">see <code>use_3b</code></span></td>
 </tr>
 <tr data-h="cutoff_function cutoff function the model was fitted with. only cosine2 (the squared cosine) is implemented; the keyword is read so that a model fitted with anything else is refused." data-m="">

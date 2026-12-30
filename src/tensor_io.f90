@@ -53,6 +53,7 @@ contains
       use_2b = .false.
       use_3b = .false.
       n_flags = 0
+      cross_l_max = 0
       keyword = ""
       iostatus = 0
       do while (keyword /= "gap_end" .and. iostatus == 0)
@@ -125,8 +126,9 @@ contains
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%bond_l_max
             call check_value(iostatus, "tensor_readout", keyword)
             !> @kw cross_l_max
-            !> Legendre order of the 3b site model's angular kernel. Only written in a file with a 3b
-            !> site model (use_3b = true), which this build refuses.
+            !> Legendre order of the 3b site model's angular kernel, a whole number >= 0. The
+            !> polarisability cross group (cross_channels) does not use it; older fits write it in every
+            !> model, newer ones only with a 3b site model (use_3b = true), which this build refuses.
             !> @see use_3b
             !> @type integer
          else if (keyword == "cross_l_max") then
@@ -259,6 +261,10 @@ contains
       end if
       if (use_2b .or. use_3b) then
          write (*, *) "ERROR: the 2b and 3b site models are not implemented; use_2b and use_3b must be false"
+         call turbogap_abort()
+      end if
+      if (cross_l_max < 0) then
+         write (*, *) "ERROR: tensor_readout cross_l_max must be >= 0, got", cross_l_max
          call turbogap_abort()
       end if
       if (.not. use_soap) then
