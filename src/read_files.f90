@@ -5802,9 +5802,9 @@ contains
       type(input_parameters), intent(in) :: params
       logical, intent(in) :: do_prediction
       character(len=*), intent(in) :: file_gap
-!   STAGED (tensor readout): intent(out) resets it to the type's defaults (energy model)
+!   Intent(out) resets it to the type's defaults (energy model)
       type(tensor_readout), intent(out) :: readout
-!   STAGED (bond model)
+!   Number of site_bond blocks in the file
       integer :: n_site_bond
 
 !   Output variables
@@ -5886,14 +5886,14 @@ contains
                n_angle_3b = n_angle_3b + 1
             else if (keyword == "core_pot") then
                n_core_pot = n_core_pot + 1
-!         STAGED (bond model): counted like the other block types
+!         Counted like the other block types
             else if (keyword == "site_bond") then
                n_site_bond = n_site_bond + 1
             end if
          end if
       end do
 !   Allocate the variables
-!   STAGED (bond model): the blocks live inside readout (types.f90)
+!   The blocks live inside readout (types.f90)
       if (n_site_bond > 0) then
          allocate (readout%bond(1:n_site_bond))
       end if
@@ -6208,7 +6208,7 @@ contains
                   else if (keyword == "desc_sparse") then
                      backspace (10)
                      read (10, *, iostat=iostatus) cjunk, cjunk, soap_turbo_hypers(n_soap_turbo)%file_desc
-!             STAGED (tensor readout): K of this block; 0 (the default) for an energy block
+!             K of this block; 0 (the default) for an energy block
                      !> @kw n_columns
                      !> Number of weight columns K of a tensor model's soap_turbo block: alphas_sparse then holds K
                      !> numbers per sparse point. It must equal the K that the tensor_readout block implies. Leave
@@ -6428,7 +6428,7 @@ contains
                                                                     soap_turbo_hypers(n_soap_turbo)%rcut_soft(i)
                   end if
                end do
-!         STAGED (tensor readout): a tensor block is tested FIRST. do_prediction is
+!         A tensor block is tested FIRST. do_prediction is
 !         still .true. here in a "turbogap predict" run, and the energy reader below
 !         would silently take column 1 of a K-column alphas file.
                if (soap_turbo_hypers(n_soap_turbo)%n_columns > 0 .and. .not. readout%is_tensor) then
@@ -6621,7 +6621,7 @@ contains
                                                         (soap_turbo_hypers(n_soap_turbo)%n_max + 1)/2* &
                                                         (soap_turbo_hypers(n_soap_turbo)%l_max + 1)
                end if
-!         STAGED (tensor readout): the existing broadcast sizes Qs with %dim, so the
+!         The existing broadcast sizes Qs with %dim, so the
 !         sparse file must have exactly the width this SOAP block produces.
                if (readout%is_tensor) then
                   if (size(soap_turbo_hypers(n_soap_turbo)%Qs, 1) /= soap_turbo_hypers(n_soap_turbo)%dim) then
@@ -6630,11 +6630,11 @@ contains
                      call turbogap_abort()
                   end if
                end if
-!       STAGED (tensor readout): the block that makes this .gap a dipole/polarisability
+!       The block that makes this .gap a dipole/polarisability
 !       model. It must come before the soap_turbo blocks (they need K when they load).
             else if (keyword == "tensor_readout") then
                call read_tensor_readout_block(10, params%species_types, readout, rcut_max, iostatus)
-!       STAGED (bond model): one block per bond type; read in tensor_io.f90
+!       One block per bond type; read in tensor_io.f90
             else if (keyword == "site_bond") then
                call read_site_bond_block(10, size(params%species_types), readout, rcut_max, iostatus)
 !       distance_2b definitions here
@@ -6914,7 +6914,7 @@ contains
          end if
       end do
       close (10)
-!   STAGED (tensor readout): the blocks the tensor_readout flags declare must all be there
+!   The blocks the tensor_readout flags declare must all be there
       if (readout%is_tensor) then
          counter = 0
          if (n_soap_turbo > 0) counter = count(soap_turbo_hypers(1:n_soap_turbo)%n_columns > 0)

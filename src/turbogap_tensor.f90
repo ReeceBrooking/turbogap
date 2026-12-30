@@ -40,8 +40,8 @@ module turbogap_tensor
 !  Public for tensor_test.f90 only; evaluate_tensor is the caller
    public :: add_bond_blocks
 
-! SOAP kernels of one site_bond block, computed once per frame by routine 11
-! (through routine 10a) and looked up for every bond:
+! SOAP kernels of one site_bond block, computed once per frame by
+! add_bond_blocks (through get_soap_kernels) and looked up for every bond:
 !   Ki(m, column) = q_i . Qi_m   for this rank's atoms of the block's central species
 !   Kj(m, column) = q_j . Qj_m   for the bond-end atoms of the block's neighbour species
    type bond_kernels
@@ -276,7 +276,9 @@ contains
                                       readout%cross_channels, v)
          end if
 
-!        Left unallocated for a model without site_bond blocks
+!        Left unallocated for a model without site_bond blocks. Held in full on
+!        every rank and summed over ranks once per frame; it is not split by
+!        max_Gbytes_per_process as the SOAP work is.
          if (readout%n_bond_blocks > 0) then
             allocate (soap_store(1:size(readout%bond(1)%Qi, 1), 1:state%n_sites))
             soap_store = 0.d0
@@ -377,10 +379,10 @@ contains
    end subroutine evaluate_tensor
 
 !**************************************************************************
-! 11. Add the site_bond blocks to the frame total. Called by evaluate_tensor
+! Add the site_bond blocks to the frame total. Called by evaluate_tensor
 !     once per frame and MPI rank, after every soap_turbo block has run.
 !
-!     The neighbour arrays are this rank's slices, exactly as in routine 4:
+!     The neighbour arrays are this rank's slices, as in get_readout_geometry:
 !       n_neigh(i)            entries of atom i, the first being the atom itself
 !       neighbors_list(k)     atom id of entry k in the SUPERCELL. The atom of
 !                             the unit cell it is an image of is
@@ -389,35 +391,28 @@ contains
 !       neighbor_species(k)   species of entry k; for an atom's first entry this
 !                             is the species of the atom itself
 !     soap_store(1:n_soap, 1:n_total_sites)   SOAP vector of every atom of the
-!                             unit cell, column = atom id (filled by the main program)
+!                             unit cell, column = atom id (filled by get_tensor_soap)
 !     readout%bond(1:readout%n_bond_blocks)   the blocks (type bond_site_model,
 !                             types.f90). All blocks share one rcut.
-!     tensor(1:D)             the running frame total: ADD to it
+!     tensor(1:D)             the running frame total, added to
 !
-!     Two parts.
+!     Part 1, once per frame: the SOAP kernels of every atom that will be needed.
+!       - one pass over the neighbour list notes the atom id and species of each
+!         centre atom and the species of every atom at the far end of a bond
+!       - each of those atoms gets a column number, counted within its species
+!       - per block, get_soap_kernels with Qi for the centres of the block's
+!         central species and with Qj for the bond ends of its neighbour species
 !
-!     PART 1, once per frame: the SOAP kernels of every atom that will be needed.
-!       - go through the neighbour list once and note (a) the atom id and species
-!         of each centre atom, (b) the species of every atom that is the far end
-!         of a bond
-!       - give each of those atoms a column number, counted within its species
-!       - for each block: one call of routine 10a with Qi for the centres of the
-!         block's central species, one with Qj for the bond ends of the block's
-!         neighbour species
-!
-!     PART 2, for each atom i of the slice:
-!       - its bonds and their descriptors: routine 8, once per atom, on the
-!         atom's own part of the arrays
+!     Part 2, for each atom i of the slice:
+!       - its bonds and their descriptors (get_bond_descriptors, C =
+!         readout%bond_channels), once per atom on its own part of the arrays
 !       - for each block whose central_species is the species of atom i:
-!           . keep the bonds whose neighbour has the block's neighbor_species
-!           . collect their descriptors and, from part 1, the kernel column of
-!             each neighbour; the centre's kernel is the column of atom i itself
-!           . their scalars: routine 10, with the block's Qb, alphas, delta, zeta
-!           . for each kept bond: its geometry g(1:D, 1:K_b) from routine 9,
-!             then  tensor = tensor + sum_k g(:, k) * t(k, bond)
-!     K_b = D/3 (1 for a dipole, 2 for a polarisability); D = readout%n_dim.
-!     The bond descriptor has C**2 * n_species * (bond_lmax + 1) entries, with
-!     C = readout%bond_channels: pass that to routine 8 as its n_channels.
+!           . keep the bonds whose neighbour has the block's neighbor_species,
+!             with their descriptors and the kernel column of each neighbour;
+!             the centre's kernel is the column of atom i itself
+!           . their scalars (get_bond_scalars)
+!           . tensor = tensor + sum_k g(:, k) * t(k, bond), with g(1:D, 1:K_b)
+!             from get_bond_geometry; K_b = D/3
 !
 !     Memory: part 1 holds n_sparse numbers per atom and block, about as much as
 !     soap_store itself when n_sparse is similar to the SOAP length.
@@ -443,12 +438,11 @@ contains
       real*8, allocatable :: b(:, :), b_keep(:, :), kernel_j_keep(:, :), t(:, :)
       real*8 :: g(1:readout%n_dim, 1:readout%n_dim/3), rcut
 
-!   YOUR CODE
       if (readout%n_bond_blocks == 0) return
       n_local = size(n_neigh)
       rcut = readout%bond(1)%rcut
 
-!   PART 1 ------------------------------------------------------------------
+!   Part 1 ------------------------------------------------------------------
 !   One pass over the neighbour list: who is a centre, who is a bond end
       allocate (centre(1:n_local), centre_species(1:n_local), column_i(1:n_local))
       allocate (end_species(1:n_total_sites), column_j(1:n_total_sites), n_of_species(1:n_species))
@@ -493,7 +487,7 @@ contains
          end associate
       end do
 
-!   PART 2 ------------------------------------------------------------------
+!   Part 2 ------------------------------------------------------------------
 !   Sized once for the atom with the most neighbours, instead of once per atom
       n_max = maxval(n_neigh)
       allocate (bond_entry(1:n_max), keep(1:n_max))
@@ -543,33 +537,33 @@ contains
          end do
          off = off + n
       end do
-!   END YOUR CODE
 
    end subroutine
 !**************************************************************************
 
 !**************************************************************************
-! 12. One soap_turbo block of a tensor model, for one chunk of this rank's
+! One soap_turbo block of a tensor model, for one chunk of this rank's
 !     atoms: the tensor counterpart of get_gap_soap (gap_interface.f90).
 !
 !     What it does, in order:
 !       - pick the atoms of the chunk that this block describes (its central
 !         species) and, for each, the neighbours inside the block's cutoff
 !       - their SOAP vectors: get_soap (soap_turbo), no derivatives
-!       - site scalars and contraction with the readout geometry: routines 5, 6
+!       - site scalars and contraction with the readout geometry
+!         (get_site_scalars, contract_readout)
 !       - if the model has bond blocks, keep the SOAP vectors in soap_store
 !
 !     hyper                 the block (type soap_turbo, types.f90): descriptor
 !                           settings, Qs, alphas_tensor, delta, zeta
 !     n_total_sites         atoms in the unit cell
 !     n_neigh0(i)           entries of chunk atom i, the first being the atom itself
-!     neighbors_list0(k)    SUPERCELL atom id of entry k (see routine 11)
+!     neighbors_list0(k)    SUPERCELL atom id of entry k (see add_bond_blocks)
 !     rjs0, thetas0, phis0  distance and angles of entry k
 !     xyz_species(i)        element name of chunk atom i
 !     xyz_species_supercell element name of every atom of the supercell
 !     all_atoms, which_atom, indices, do_timing   passed on unchanged, as
 !                           get_gap_soap does
-!     v(1:D, 1:K, i)        readout geometry of chunk atom i (routine 4): the
+!     v(1:D, 1:K, i)        readout geometry of chunk atom i: the
 !                           caller passes its slice for this chunk
 !     tensor(1:D)           the running frame total: ADDED to
 !     soap_store(:, atom)   SOAP vector of every atom of the unit cell, filled

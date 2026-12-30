@@ -3225,14 +3225,14 @@ contains
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  bond_channels'
+         write (*, '(A)') '  bond_channels                        [integer]'
          write (*, '(A)') '      Number of radial channels of the bond descriptor. Only needed when'
          write (*, '(A)') '      the file has site_bond blocks.'
          write (*, '(A)') '      -> see n_bond'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  bond_l_max'
+         write (*, '(A)') '  bond_l_max                           [integer]'
          write (*, '(A)') '      Legendre order of the bond descriptor. Only needed when the file has'
          write (*, '(A)') '      site_bond blocks; it must be the order this build implements'
          write (*, '(A)') '      (bond_lmax in types.f90).'
@@ -3240,54 +3240,54 @@ contains
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  cross_channels'
+         write (*, '(A)') '  cross_channels                       [integer, default 0]'
          write (*, '(A)') '      Number of radial channels of the cross group of a polarisability'
          write (*, '(A)') '      model; it cannot exceed n_channels. Must be 0 for a dipole model.'
          write (*, '(A)') '      -> see n_channels'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  cutoff_function'
+         write (*, '(A)') '  cutoff_function                      [string, default cosine2]'
          write (*, '(A)') '      Cutoff function the model was fitted with. Only cosine2 (the squared'
          write (*, '(A)') '      cosine) is implemented; the keyword is read so that a model fitted'
          write (*, '(A)') '      with anything else is refused.'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  n_channels'
+         write (*, '(A)') '  n_channels                           [integer]'
          write (*, '(A)') '      Number of radial channels C of the readout geometry (warped'
          write (*, '(A)') '      Chebyshev polynomials times the cutoff function).'
          write (*, '(A)') '      -> see cross_channels'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  radial'
+         write (*, '(A)') '  radial                               [string, default chebyshev_warped]'
          write (*, '(A)') '      Radial basis the model was fitted with. Only chebyshev_warped is'
          write (*, '(A)') '      implemented; the keyword is read so that a model fitted with'
          write (*, '(A)') '      anything else is refused.'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  rcut                                 [A]'
+         write (*, '(A)') '  rcut                                 [real, A]'
          write (*, '(A)') '      Cutoff radius of the readout geometry: neighbours closer than this'
          write (*, '(A)') '      contribute to an atom''s readout. It can differ from the SOAP cutoff.'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  species'
+         write (*, '(A)') '  species                              [string list]'
          write (*, '(A)') '      The species the model was fitted with, in the fit''s order. They must'
          write (*, '(A)') '      match the species of the input file, in the same order; a model with'
          write (*, '(A)') '      a different list is refused.'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  species_pairs'
+         write (*, '(A)') '  species_pairs                        [logical, default true]'
          write (*, '(A)') '      Whether the readout channels are split by neighbour species. Only'
          write (*, '(A)') '      true is implemented; false is refused.'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  target'
+         write (*, '(A)') '  target                               [string]'
          write (*, '(A)') '      What the model predicts: dipole (3 numbers per frame) or'
          write (*, '(A)') '      polarisability (6 numbers, in the order xx yy zz xy yz zx). The'
          write (*, '(A)') '      tensor_readout block must come before the soap_turbo blocks of the'
@@ -3296,25 +3296,25 @@ contains
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  unit_vector'
+         write (*, '(A)') '  unit_vector                          [logical, default true]'
          write (*, '(A)') '      Whether the readout uses unit bond vectors. Only true is'
          write (*, '(A)') '      implemented; false is refused.'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  use_2b'
+         write (*, '(A)') '  use_2b                               [logical]'
          write (*, '(A)') '      Whether the model has a two-body (radial distribution) site model.'
          write (*, '(A)') '      Not implemented: a model with use_2b = .true. is refused.'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  use_3b'
+         write (*, '(A)') '  use_3b                               [logical]'
          write (*, '(A)') '      Whether the model has a three-body (angular power spectrum) site'
          write (*, '(A)') '      model. Not implemented: a model with use_3b = .true. is refused.'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  use_bond'
+         write (*, '(A)') '  use_bond                             [logical]'
          write (*, '(A)') '      Whether the model has the two-ended bond site model: one site_bond'
          write (*, '(A)') '      block per bond type, in bond_type order, after the soap_turbo'
          write (*, '(A)') '      blocks. Needs bond_channels and bond_l_max.'
@@ -3322,9 +3322,9 @@ contains
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  use_soap'
+         write (*, '(A)') '  use_soap                             [logical]'
          write (*, '(A)') '      Whether the model has a SOAP site model: one soap_turbo block per'
-         write (*, '(A)') '      central species, right after the tensor_readout block. Required, as'
+         write (*, '(A)') '      species, after the tensor_readout block. Must be true. Required, as'
          write (*, '(A)') '      are use_2b, use_3b and use_bond.'
          write (*, '(A)') '      -> see use_bond'
          write (*, '(A)') ''
@@ -3336,14 +3336,14 @@ contains
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  alphas_sparse'
+         write (*, '(A)') '  alphas_sparse                        [string]'
          write (*, '(A)') '      File holding the weights, one line of n_columns values per sparse'
          write (*, '(A)') '      bond. Its line count sets the number of sparse bonds.'
          write (*, '(A)') '      -> see n_columns'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  bond_type'
+         write (*, '(A)') '  bond_type                            [integer]'
          write (*, '(A)') '      Which pair of species this block''s bonds join, as (t_i -'
          write (*, '(A)') '      1)*n_species + t_j with t_i the species index of the centre atom and'
          write (*, '(A)') '      t_j that of its neighbour.'
@@ -3351,13 +3351,13 @@ contains
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  delta'
+         write (*, '(A)') '  delta                                [real]'
          write (*, '(A)') '      Scale of this block''s kernel; the bond scalars are multiplied by its'
          write (*, '(A)') '      square.'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  desc_sparse'
+         write (*, '(A)') '  desc_sparse                          [string]'
          write (*, '(A)') '      File holding the sparse bonds, one value per line and one sparse'
          write (*, '(A)') '      bond after another: the bond descriptor (n_bond values), then the'
          write (*, '(A)') '      SOAP vector of the centre atom, then that of the neighbour.'
@@ -3365,7 +3365,7 @@ contains
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  n_bond'
+         write (*, '(A)') '  n_bond                               [integer]'
          write (*, '(A)') '      Length of the bond descriptor, bond_channels**2 * n_species *'
          write (*, '(A)') '      (bond_l_max + 1). It is checked against bond_channels and'
          write (*, '(A)') '      bond_l_max, and tells the reader where each column of desc_sparse'
@@ -3374,23 +3374,23 @@ contains
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  n_columns'
+         write (*, '(A)') '  n_columns                            [integer]'
          write (*, '(A)') '      Number of weight columns of this block: 1 for a dipole model, 2 for'
          write (*, '(A)') '      a polarisability model.'
          write (*, '(A)') '      -> see alphas_sparse'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  rcut                                 [A]'
+         write (*, '(A)') '  rcut                                 [real, A]'
          write (*, '(A)') '      Bond cutoff radius: every neighbour closer than this is a bond. All'
          write (*, '(A)') '      site_bond blocks of a file must use the same value.'
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
-         write (*, '(A)') '  zeta'
+         write (*, '(A)') '  zeta                                 [real]'
          write (*, '(A)') '      Exponent the product of the three kernels (bond descriptor and the'
-         write (*, '(A)') '      SOAP vectors of both end atoms) is raised to. Rounded to the nearest'
-         write (*, '(A)') '      integer.'
+         write (*, '(A)') '      SOAP vectors of both end atoms) is raised to. A whole number >= 1;'
+         write (*, '(A)') '      non-integer powers are refused.'
          write (*, '(A)') ''
       end if
 

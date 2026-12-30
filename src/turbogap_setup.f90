@@ -71,7 +71,7 @@ module turbogap_setup
       logical, allocatable :: has_local_properties_mpi(:)
       integer, allocatable :: local_properties_n_sparse_mpi_soap_turbo(:)
       integer, allocatable :: local_properties_dim_mpi_soap_turbo(:)
-!     STAGED (tensor readout): the tensor_readout and site_bond blocks of the
+!     The tensor_readout and site_bond blocks of the
 !     .gap file. For an ordinary energy model it stays at its defaults.
       type(tensor_readout) :: readout
    end type model_t
@@ -90,7 +90,7 @@ contains
 
       implicit none
 
-!   STAGED (tensor readout): filled by read_gap_hypers on rank 0 only; the
+!   Filled by read_gap_hypers on rank 0 only; the
 !   other ranks get it in tensor_setup (turbogap_tensor.f90)
       type(tensor_readout), intent(inout) :: readout
 

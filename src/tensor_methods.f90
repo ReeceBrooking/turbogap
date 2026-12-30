@@ -1,24 +1,22 @@
 ! Dipole and polarisability readout for SOAP GAP models (forward pass only).
 !
-! STAGED FILE. Every routine below has its interface fixed, because the rest of
-! the code already calls it. The bodies are yours: each one currently returns
-! zeros so that the program compiles and runs. Replace everything between
-! "YOUR CODE" and "END YOUR CODE"; declare any extra local variables you need
-! under "Internal variables".
+! The kernels of a tensor model: plain arrays in, plain arrays out, no MPI and
+! no TurboGAP derived types (only the named constants of types.f90).
 !
-! Routines 7 -> 10 are the two-ended bond model (site_bond blocks).
+!   cosine_cutoff, radial_basis   cutoff function and radial basis of one pair
+!   get_readout_geometry          the geometry v_i the site scalars multiply
+!   get_site_scalars              SOAP kernel of one soap_turbo block
+!   contract_readout              site scalars times geometry, into the tensor
+!   legendre_polynomials          P_0 .. P_l at one point
+!   get_bond_descriptors          bond descriptors of one atom
+!   get_bond_geometry             the geometry the bond scalars multiply
+!   get_soap_kernels              SOAP kernels of a list of atoms
+!   get_bond_scalars              the two-ended kernel of one site_bond block
 !
-! These are the kernels: plain arrays in, plain arrays out, no MPI and no
-! TurboGAP derived types. Routine 1 (get_readout_sizes) is in tensor_io.f90;
-! routines 11 (add_bond_blocks) and 12 (get_tensor_soap), which loop over the
-! model's blocks, are in turbogap_tensor.f90 and call the routines here.
-!
-! Suggested order: 1 -> 11. After each one run
-!     make && bin/tensor_test
-! which checks the routines one at a time against hand-computed numbers.
-!
-! Maths and index formulas: docs/gap_tensor_readout_integration_guide.md, section 3.
-! Python -> Fortran lookups: docs/python_to_fortran_cheatsheet.md.
+! get_readout_sizes is in tensor_io.f90. add_bond_blocks and get_tensor_soap,
+! which loop over the model's blocks, are in turbogap_tensor.f90 and call the
+! routines here. bin/tensor_test checks each routine against hand-computed
+! numbers.
 
 module tensor_methods
 
@@ -28,15 +26,12 @@ module tensor_methods
 contains
 
 !**************************************************************************
-! 2. Cutoff function: 1 at r = 0, falling smoothly to 0 at r = rcut.
+! Cutoff function: 1 at r = 0, falling smoothly to 0 at r = rcut.
 !
 !    Returns the SQUARED cosine, ((1 + cos(pi*r/rcut))/2)**2, which is what the
 !    models are fitted with (cutoff_function = "cosine2"). All cutoff logic
 !    lives here: callers use the value as returned and never square it again,
 !    so another cutoff shape can be added later in this one place.
-!
-!    A function, not a subroutine, because it returns one number and is used
-!    inside expressions.
    function cosine_cutoff(r, rcut) result(fcut)
 
       implicit none
@@ -48,20 +43,18 @@ contains
 !   Internal variables
       real*8 :: pi
 
-!   YOUR CODE
       pi = dacos(-1.d0)
       fcut = 0.5d0*(1.d0 + dcos((pi*r)/rcut))
       fcut = fcut**2
-!   END YOUR CODE
 
    end function
 !**************************************************************************
 
 !**************************************************************************
-! 3. Radial basis for ONE pair: warped Chebyshev polynomials times the cutoff.
+! Radial basis for ONE pair: warped Chebyshev polynomials times the cutoff.
 !
 !    radial(n) = T_{n-1}(x) * cosine_cutoff(r, rcut),   x = 2*(r/rcut - 1)**2 - 1
-!    (cosine_cutoff already returns the squared cosine; do not square it here)
+!    (cosine_cutoff is already the squared cosine)
 !
 !    Called per neighbour (not for all neighbours at once): nothing is stored,
 !    and the caller slices the first C_x channels for the cross group.
@@ -77,7 +70,6 @@ contains
 !   Internal variables
       integer :: n
       real*8 :: x
-!   YOUR CODE
       x = 2.d0*((r/rcut) - 1.d0)**2 - 1.d0
       radial(1) = 1.d0
       if (n_channels > 1) then
@@ -89,13 +81,12 @@ contains
          end do
       end if
       radial = radial*cosine_cutoff(r, rcut)
-!   END YOUR CODE
 
    end subroutine
 !**************************************************************************
 
 !**************************************************************************
-! 4. Readout geometry v_i for every atom this MPI rank owns.
+! Readout geometry v_i for every atom this MPI rank owns.
 !
 !    The neighbour arrays are the slices TurboGAP passes to every pair routine
 !    (compare get_2b_energy_and_forces in gap.f90). Inside this routine they all
@@ -110,9 +101,11 @@ contains
 !    model_type, rcut, n_channels (C), cross_channels (C_x): from tensor_readout.
 !
 !    v(1:D, 1:K, i) = [ bond basis | cross group ] of atom i. The site index is
-!    last so that v(:, :, i) is one contiguous block.
-!
-!    This is the only routine that needs to know dipole from polarisability.
+!    last so that v(:, :, i) is one contiguous block. Column layout:
+!      dipole          (n - 1)*T + t'                       n = 1 .. C
+!      polarisability  (g - 1)*C*T + (n - 1)*T + t'         g = 1 isotropic, 2 traceless
+!                      then 2*C*T + pair, for the pairs p <= q of the K1 = C_x*T
+!                      cross vectors a_p = sum R_n(r) u over neighbours of species t'
    subroutine get_readout_geometry(n_neigh, rjs, xyz, neighbor_species, n_species, model_type, rcut, n_channels, &
                                    cross_channels, v)
 
@@ -130,14 +123,9 @@ contains
       real*8 :: geom(1:6, 1:2)
       real*8 :: cross(1:3, cross_channels*n_species), a(1:3), b(1:3)
       real*8 :: tr
-!   CROSS GROUP, declarations: you will need
-!     - an array for this atom's cross vectors, 3 components x K1 slots
-!       (K1 = cross_channels*n_species; it can be sized like radial is)
-!     - integers for the two slots p, q and for a running column counter
-!   Note: radial has C entries and the cross group reads the first C_x of
-!   them, which is fine as long as C_x <= C.
+!   The cross group reads the first C_x of radial's C entries; the reader
+!   refuses C_x > C
 
-!   YOUR CODE
       v = 0.d0
       n_cross = cross_channels*n_species
       select case (model_type)
@@ -159,8 +147,7 @@ contains
       case (model_polarisability)
          k = 0
          do i = 1, size(n_neigh)
-!               CROSS GROUP, step 1 (once per atom, before its neighbours):
-!               set the cross-vector array to zero. It belongs to atom i only.
+!           This atom's cross vectors, summed over its neighbours
             cross = 0.d0
             do j = 1, n_neigh(i)
                k = k + 1
@@ -181,21 +168,9 @@ contains
                      v(1:6, col, i) = v(1:6, col, i) + radial(n)*geom(:, g)
                   end do
                end do
-!                   CROSS GROUP, step 2 (once per neighbour, still inside the j loop):
-!                   add this pair to the cross vectors. Same as your dipole line,
-!                   but into the cross-vector array, for n = 1 .. C_x only:
-!                     slot = (n - 1)*n_species + neighbor_species(k)
-!                     cross vector(slot) = cross vector(slot) + radial(n)*r_unit
             end do
-!               CROSS GROUP, step 3 (once per atom, after ALL its neighbours):
-!               the cross vectors are now complete sums. Turn them into columns:
-!                 loop p = 1 .. K1, and inside it q = p .. K1   (pairs with p <= q)
-!                 count the pairs as you go: 1, 2, 3, ...
-!                 for each pair build the symmetric 3x3 product of vector p and
-!                   vector q:  S(a,b) = 0.5*( vp(a)*vq(b) + vq(a)*vp(b) )
-!                 subtract a third of its trace from the diagonal
-!                 store (Sxx, Syy, Szz, Sxy, Syz, Szx) in column
-!                   2*C*T + (pair count)   of v(1:6, :, i)
+!           Each pair p <= q of complete cross vectors: the symmetric product
+!           S = (a b^T + b a^T)/2 less a third of its trace, in Voigt order
             pair = 0
             do p = 1, n_cross
                do q = p, n_cross
@@ -211,13 +186,12 @@ contains
 
          end do
       end select
-!   END YOUR CODE
 
    end subroutine
 !**************************************************************************
 
 !**************************************************************************
-! 5. Site scalars of one SOAP block:  s_i(k) = delta**2 * sum_m (q_i . Q_m)**zeta * alpha(k, m)
+! Site scalars of one SOAP block:  s_i(k) = delta**2 * sum_m (q_i . Q_m)**zeta * alpha(k, m)
 !
 !      soap(1:n_soap, 1:n_sites)        one COLUMN per atom, unit-normalised
 !      Qs(1:n_soap, 1:n_sparse)         sparse points, one column each
@@ -240,8 +214,6 @@ contains
       integer :: n_sites, n_sparse, n_soap, n_cols
       real*8, allocatable :: Kmat(:, :)
 
-!   YOUR CODE
-      ! Loop over each atom with its own column. Loop over m representative points.
       site_scalars = 0.d0
       n_soap = size(soap, 1)
       n_sites = size(soap, 2)
@@ -253,13 +225,12 @@ contains
       call dgemm("t", "n", n_sites, n_sparse, n_soap, 1.d0, soap, n_soap, Qs, n_soap, 0.d0, Kmat, n_sites)
       Kmat = Kmat**nint(zeta)
       call dgemm("n", "t", n_sites, n_cols, n_sparse, delta**2, Kmat, n_sites, alphas, n_cols, 0.d0, site_scalars, n_sites)
-!   END YOUR CODE
 
    end subroutine
 !**************************************************************************
 
 !**************************************************************************
-! 6. Contraction:  tensor(x) = tensor(x) + sum_i sum_k site_scalars(i, k) * v(x, k, i)
+! Contraction:  tensor(x) = tensor(x) + sum_i sum_k site_scalars(i, k) * v(x, k, i)
 !
 !      site_scalars(1:n_sites, 1:n_cols)
 !      v(1:D, 1:n_cols, 1:n_sites)       the SAME atoms, in the same order
@@ -276,17 +247,15 @@ contains
 !   Internal variables
       integer :: i
 
-!   YOUR CODE
       do i = 1, size(site_scalars, 1)
          tensor = matmul(v(:, :, i), site_scalars(i, :)) + tensor
       end do
-!   END YOUR CODE
 
    end subroutine
-!**************************************************************************'
+!**************************************************************************
 
 !**************************************************************************
-! 7. Legendre polynomials P_0 .. P_lmax at one point x (x = cos of an angle).
+! Legendre polynomials P_0 .. P_lmax at one point x (x = cos of an angle).
 !
 !      P_0 = 1,  P_1 = x,  (l + 1) P_{l+1} = (2l + 1) x P_l - l P_{l-1}
 !
@@ -304,7 +273,6 @@ contains
 !   Internal variables
       integer :: l
 
-!   YOUR CODE
       P = 0.d0
       P(1) = 1.d0
       if (l_max > 0) then
@@ -315,15 +283,15 @@ contains
             P(l + 1) = ((2*l - 1)*x*P(l) - (l - 1)*P(l - 1))/l
          end do
       end if
-!   END YOUR CODE
 
    end subroutine
 !**************************************************************************
 
 !**************************************************************************
-! 8. Bond descriptors of ONE atom i: one unit vector per bond (i, j).
+! Bond descriptors of ONE atom i: one unit vector per bond (i, j).
 !
-!    The arrays are this atom's slice of the neighbour list, as in routine 4:
+!    The arrays are this atom's slice of the neighbour list, as in
+!    get_readout_geometry:
 !    entry 1 is the atom itself (rjs = 0, skip it). A BOND is every other entry
 !    with rjs(k) < rcut. rcut is the bond cutoff, not the readout's.
 !
@@ -338,10 +306,10 @@ contains
 !                        bond_channels, passed in by the caller)
 !      t    = 1 .. T     species of neighbour k, T = n_species
 !      l    = 0 .. L     Legendre order, L = bond_lmax        (types.f90)
-!                        P_l is element l + 1 of routine 7's output
+!                        P_l is element l + 1 of legendre_polynomials' output
 !
-!    R is radial_basis (routine 3) at THIS rcut with C channels; cos theta_jik
-!    is the dot product of the two unit bond vectors (clamp it to [-1, 1]).
+!    R is radial_basis at THIS rcut with C channels; cos theta_jik is the dot
+!    product of the two unit bond vectors, clamped to [-1, 1].
 !    Finally scale each column to unit length; a column of zeros (an atom with
 !    a single bond) stays zero.
 !
@@ -350,8 +318,6 @@ contains
 !      bond_entry(1:n_bonds)   position k of each bond in the slice (2 .. n)
 !      b(:, 1:n_bonds)         the descriptors, in the same order
 !    Entries beyond n_bonds are not read by the caller.
-!    Local arrays that depend on C can be sized from the argument, e.g.
-!    radial(1:n_channels), as radial is in routine 4.
 !
 !    HOW THE SUM OVER k IS DONE. Looping over k for every j costs n_bonds**2
 !    steps. With L = 2 the Legendre polynomials are P_0 = 1, P_1 = x,
@@ -404,7 +370,6 @@ contains
       real*8 :: w(1:6), norm_a, norm_r, small_sum, x, P(1:bond_lmax + 1)
       integer :: j, k, jb, c, t, a_ch, idx, n_a
 
-!   YOUR CODE
       if (bond_lmax /= 2) then
          write (*, *) "ERROR: get_bond_descriptors is written for bond_lmax = 2, but types.f90 sets bond_lmax =", &
             bond_lmax, "; restore bond_lmax = 2 or extend get_bond_descriptors"
@@ -483,16 +448,15 @@ contains
             end do
          end if
       end do
-!   END YOUR CODE
 
    end subroutine
 !**************************************************************************
 
 !**************************************************************************
-! 9. Geometry of ONE bond: what its scalars are multiplied by.
+! Geometry of ONE bond: what its scalars are multiplied by.
 !
 !    f = cosine_cutoff(r, rcut)        (already the squared cosine: smooth at
-!                                       the long cutoff; do not square it again)
+!                                       the long cutoff)
 !
 !    u = xyz / r, the UNIT bond vector, sign as stored. Unit vectors are used
 !    everywhere in this module, so the bond models must be fitted with them too.
@@ -500,7 +464,7 @@ contains
 !    dipole          g(1:3, 1) = f * u
 !    polarisability  g(1:6, 1) = f * (1, 1, 1, 0, 0, 0)
 !                    g(1:6, 2) = f * (u u^T - I/3)    Voigt order
-!                                                     xx yy zz xy yz zx as in routine 4
+!                                                     xx yy zz xy yz zx as in get_readout_geometry
 !
 !    g(1:D, 1:K_b): K_b = 1 for a dipole, 2 for a polarisability.
    subroutine get_bond_geometry(r, xyz, rcut, model_type, g)
@@ -515,7 +479,6 @@ contains
 !   Internal variables
       real*8 :: r_unit(1:3), cut
 
-!   YOUR CODE
       g = 0.d0
       cut = cosine_cutoff(r, rcut)
       r_unit(:) = xyz/r
@@ -527,13 +490,12 @@ contains
          g(:, 2) = cut*[r_unit(1)**2 - 1.d0/3.d0, r_unit(2)**2 - 1.d0/3.d0, r_unit(3)**2 - 1.d0/3.d0, &
                         r_unit(1)*r_unit(2), r_unit(2)*r_unit(3), r_unit(1)*r_unit(3)]
       end select
-!   END YOUR CODE
 
    end subroutine
 !**************************************************************************
 
 !**************************************************************************
-! 10a. SOAP kernels of a list of atoms against one set of sparse SOAP vectors.
+! SOAP kernels of a list of atoms against one set of sparse SOAP vectors.
 !
 !      kernel(m, a) = q_atoms(a) . Q_m
 !
@@ -543,9 +505,9 @@ contains
 !      kernel(1:n_sparse, 1:n_atoms)   allocated here; one COLUMN per atom, so
 !                                  that kernel(:, a) is one contiguous block
 !
-!     One matrix product for all the atoms at once. This is what lets routine
-!     11 compute every atom's dot products ONCE per frame, instead of once for
-!     every bond the atom takes part in. n_atoms can be 0.
+!     One matrix product for all the atoms at once. This is what lets
+!     add_bond_blocks compute every atom's dot products ONCE per frame, instead
+!     of once for every bond the atom takes part in. n_atoms can be 0.
    subroutine get_soap_kernels(soap_store, atoms, Q, kernel)
 
       implicit none
@@ -577,7 +539,7 @@ contains
 !**************************************************************************
 
 !**************************************************************************
-! 10. Bond scalars of one site_bond block: the two-ended kernel.
+! Bond scalars of one site_bond block: the two-ended kernel.
 !
 !      t(k, j) = delta**2 * sum_m [ (b_j . Qb_m) * (q_i . Qi_m) * (q_j . Qj_m) ]**zeta * alphas(k, m)
 !
@@ -589,12 +551,12 @@ contains
 !      alphas(1:K_b, 1:n_sparse)
 !      t(1:K_b, 1:n_bonds)
 !
-!     The two SOAP dot products arrive READY-MADE (routine 10a, called once per
-!     frame by routine 11): they belong to atoms, not to bonds, so computing
-!     them here would repeat the same numbers for every bond of an atom.
+!     The two SOAP dot products arrive READY-MADE (get_soap_kernels, called
+!     once per frame by add_bond_blocks): they belong to atoms, not to bonds, so
+!     computing them here would repeat the same numbers for every bond of an atom.
 !
 !     Three dot products MULTIPLIED, then the power: a sparse bond only counts
-!     when the bond AND both end atoms resemble it. Like routine 5, this is
+!     when the bond AND both end atoms resemble it. Like get_site_scalars, this is
 !     matrix products with an element-wise step in between. n_bonds can be 0.
    subroutine get_bond_scalars(b, kernel_i, kernel_j, Qb, alphas, delta, zeta, t)
 
@@ -608,12 +570,11 @@ contains
       integer :: n_bond, n_bonds, n_sparse, n_cols, j, power
       real*8, allocatable :: Kmat(:, :)
 
-!   YOUR CODE
       n_bond = size(b, 1)
       n_bonds = size(b, 2)
       n_sparse = size(Qb, 2)
       n_cols = size(alphas, 1)
-!   dgemm must not be called with nothing to multiply (as in routine 5)
+!   dgemm must not be called with nothing to multiply (as in get_site_scalars)
       if (n_bonds == 0) return
 !   Kmat(m, j) = b_j . Qb_m for all bonds and sparse bonds in one product,
 !   Kmat = Qb^T b. One column per bond.
@@ -628,7 +589,6 @@ contains
 !   t = delta**2 * alphas Kmat
       call dgemm("n", "n", n_cols, n_bonds, n_sparse, delta**2, alphas, n_cols, Kmat, n_sparse, 0.d0, t, n_cols)
       deallocate (Kmat)
-!   END YOUR CODE
 
    end subroutine
 !**************************************************************************

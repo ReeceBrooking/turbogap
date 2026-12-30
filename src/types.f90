@@ -35,18 +35,18 @@ module types
 
    implicit none
 
-   ! STAGED (tensor readout): what the .gap file predicts. Fortran has no enum,
+   ! What the .gap file predicts. Fortran has no enum,
    ! so named integer constants play that role. Compare against the names.
    integer, parameter :: model_energy = 0, model_dipole = 1, model_polarisability = 2
 
-   ! STAGED (bond model): Legendre order of the bond descriptor that
+   ! Legendre order of the bond descriptor that
    ! get_bond_descriptors (tensor_methods.f90) is written for. The fit's value
    ! (gap_bond_lmax in the Python) is in the model file as bond_l_max, and a model
    ! with any other value is refused. The number of radial channels is read from
    ! the model file (bond_channels in the tensor_readout type below).
    integer, parameter :: bond_lmax = 2
 
-   ! STAGED (bond model): one "site_bond" block of the .gap file. A block holds
+   ! One "site_bond" block of the .gap file. A block holds
    ! the sparse BONDS of one bond type: centre species t_i, neighbour species t_j.
    ! A sparse bond m is three unit vectors (its bond descriptor and the SOAP
    ! vectors of its two end atoms), one column of each array below.
@@ -63,7 +63,7 @@ module types
       real*8, allocatable :: alphas(:, :)  ! (1:K_b, 1:M)
    end type bond_site_model
 
-   ! STAGED (tensor readout): the "tensor_readout" block of the .gap file.
+   ! The "tensor_readout" block of the .gap file.
    ! Defaults describe an ordinary energy GAP, which has no such block.
    type tensor_readout
       integer :: model_type = model_energy
@@ -73,15 +73,15 @@ module types
       integer :: cross_channels = 0    ! C_x
       integer :: bond_channels = 0     ! C_b: radial channels of the bond descriptor
       ! Site models the file declares (use_soap, use_2b, use_3b, use_bond in the
-      ! tensor_readout block). Only soap and bond are implemented, so these two
-      ! are kept: they say which blocks must follow.
+      ! tensor_readout block). Only soap and bond are implemented; use_bond says
+      ! whether site_bond blocks must follow.
       logical :: use_soap = .false.
       logical :: use_bond = .false.
-      ! Derived by get_readout_sizes (tensor_methods.f90), never set by hand:
+      ! Derived by get_readout_sizes (tensor_io.f90), never set by hand:
       integer :: n_dim = 0             ! D: 3 (dipole) or 6 (polarisability)
       integer :: n_cross = 0           ! K1 = C_x * n_species
       integer :: n_columns = 0         ! K: columns of v_i
-      ! STAGED (bond model): the site_bond blocks, kept here so that they travel
+      ! The site_bond blocks, kept here so that they travel
       ! with the readout. n_bond_blocks = 0 for a model without them.
       integer :: n_bond_blocks = 0
       type(bond_site_model), allocatable :: bond(:)
@@ -271,7 +271,7 @@ module types
       integer(c_size_t) :: st_W_d
       integer(c_size_t) :: st_S_d
       integer(c_size_t) :: st_multiplicity_array_d
-      ! STAGED (tensor readout): a tensor block differs from an energy block only
+      ! A tensor block differs from an energy block only
       ! in its alphas, which have K columns: alphas_tensor(1:K, 1:n_sparse).
       ! Qs, n_sparse, zeta and delta are the existing fields above.
       real*8, allocatable :: alphas_tensor(:, :)

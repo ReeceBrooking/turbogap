@@ -110,7 +110,7 @@ program turbogap
                                  model%local_properties_dim_mpi_soap_turbo, dyn%nrows, dyn%allelstopdata, &
                                  dyn%ephbeta, dyn%ephfdm, dyn%ephlsc, time, model%readout)
 
-!  STAGED (tensor readout): a dipole/polarisability model is sent to every rank
+!  A dipole/polarisability model is sent to every rank
 !  and the energy code path switched off. Does nothing for an energy model.
    call tensor_setup(model, params, comm)
 
@@ -148,7 +148,7 @@ program turbogap
       call domain_build(dom, nl, comm, state, params, model, loop, smp%mc_file, time)
       call structure_update_volume(state)
 
-!     STAGED (tensor readout): a tensor model has its own evaluation
+!     A tensor model has its own evaluation
       if (model%readout%is_tensor) then
          call evaluate_tensor(state, nl, dom, model, params, loop, dyn, comm)
       else if (params%do_prediction .or. params%write_soap .or. params%write_derivatives) then
