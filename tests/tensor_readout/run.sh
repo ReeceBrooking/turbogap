@@ -98,6 +98,16 @@ sys.exit(0 if err < tol else 1)
 PYEOF
 done
 
+# which_atom is reset to all atoms: the dipole must come out unchanged
+cp input_dip input_dip_which && printf 'which_atom = 3\n' >> input_dip_which || die "staging dip_which"
+run dip_which "$RANKS"
+if [ "$(sed -n 2p run_dip_which/trajectory_out.xyz)" = "$(sed -n 2p run_dip/trajectory_out.xyz)" ]; then
+  printf 'PASS which_atom: dipole unchanged\n'
+else
+  printf 'FAIL which_atom: dipole differs from the run without it (see %s)\n' "$WORK/run_dip_which"
+  status=1
+fi
+
 # refuse <name> <model> <input line> <old> <new> <message>: the model with one
 # edit (old -> new in its .gap file, plus an extra input line if given) must
 # stop with exit status 1 and print the message, not run on to an answer.
@@ -148,4 +158,11 @@ refuse no_gap_end dip "" "_4.dat'"$'\ngap_end' "_4.dat'" "a site_bond block has 
 refuse soap_block_before_readout dip "" @soap_first "" "no tensor_readout block came before it"
 refuse energy_block_in_tensor_model dip "" @soap_first no_n_columns "each after the tensor_readout block"
 refuse write_soap dip "write_soap = .true." "" "" "write_soap and write_derivatives"
+refuse readout_twice dip "" "gap_beg soap_turbo" $'gap_beg tensor_readout\ntarget = dipole\ngap_end\ngap_beg soap_turbo' \
+  "only one tensor_readout block"
+# A distance_2b block with files it can load, so only the tensor check stops it
+printf '1.0\n2.0\n' > gap/q2b.dat && printf '1.0 1.0\n1.0 1.0\n' > gap/a2b.dat || die "staging q2b/a2b"
+refuse distance_2b_block dip "" "gap_beg soap_turbo" \
+  $'gap_beg distance_2b\nspecies1 = C\nspecies2 = O\ndelta = 1.0\nsigma = 1.0\nrcut = 3.0\ndesc_sparse = \'gap/q2b.dat\'\nalphas_sparse = \'gap/a2b.dat\'\ngap_end\ngap_beg soap_turbo' \
+  "cannot have distance_2b, angle_3b or core_pot blocks"
 exit $status

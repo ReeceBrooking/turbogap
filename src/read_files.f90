@@ -6927,6 +6927,12 @@ contains
                "tensor_readout block and with n_columns; found", n_soap_turbo, "blocks,", counter, "of them after it"
             call turbogap_abort()
          end if
+!     The tensor path evaluates only its own blocks: anything else would be
+!     read and then left out of the answer
+         if (n_distance_2b + n_angle_3b + n_core_pot > 0) then
+            write (*, *) "ERROR: a dipole/polarisability model cannot have distance_2b, angle_3b or core_pot blocks"
+            call turbogap_abort()
+         end if
          if (readout%use_bond .and. readout%n_bond_blocks /= size(params%species_types)**2) then
             write (*, *) "ERROR: use_bond needs one site_bond block per bond type (", &
                size(params%species_types)**2, "), found", readout%n_bond_blocks

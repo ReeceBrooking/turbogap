@@ -194,6 +194,10 @@ contains
          params%do_prediction = .false.
          params%do_forces = .false.
          params%do_derivatives = .false.
+!        The answer is a sum over every atom, so which_atom is reset to all
+!        atoms, as read_input does for md
+         params%which_atom = 0
+         params%all_atoms = .true.
 
       end associate
 

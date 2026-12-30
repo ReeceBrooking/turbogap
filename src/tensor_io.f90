@@ -42,6 +42,13 @@ contains
       logical :: use_soap, use_2b, use_3b
       integer :: n_flags, bond_l_max
 
+!     A second block would replace settings the soap_turbo blocks already
+!     loaded against
+      if (readout%is_tensor) then
+         write (*, *) "ERROR: a model file can hold only one tensor_readout block"
+         call turbogap_abort()
+      end if
+
       use_soap = .false.
       use_2b = .false.
       use_3b = .false.
