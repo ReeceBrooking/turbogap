@@ -77,4 +77,42 @@ print(f'{"PASS" if err < tol else "FAIL"} {tag}: max relative difference {err:.2
 sys.exit(0 if err < tol else 1)
 PYEOF
 done
+
+# refuse <name> <model> <input line> <old> <new> <message>: the model with one
+# edit (old -> new in its .gap file, plus an extra input line if given) must
+# stop with exit status 1 and print the message, not run on to an answer.
+refuse() {
+  local dir="refuse_$1"
+  mkdir "$dir" && cp -r gap "$dir/" && cp "input_$2" "$dir/input" && ln -s ../atoms.xyz "$dir/" || die "staging $dir"
+  [ -z "$3" ] || printf '%s\n' "$3" >> "$dir/input"
+  "$PY" - "$dir/gap/$2.gap" "$4" "$5" <<'PYEOF' || die "cannot edit the model for $1"
+import sys
+path, old, new = sys.argv[1:]
+s = open(path).read()
+if old and old not in s: sys.exit(f'{old!r} is not in {path}')
+open(path, 'w').write(s.replace(old, new, 1) if old else s)
+PYEOF
+  (cd "$dir" && OMP_NUM_THREADS=1 mpirun ${MPI_OVERSUBSCRIBE:-} -np 1 "$BIN" predict > log 2>&1)
+  local rc=$?
+  if [ "$rc" -eq 1 ] && grep -aqF "$6" "$dir/log"; then
+    printf 'PASS refused: %s\n' "$1"
+  else
+    printf 'FAIL refused: %s (exit status %s, expected 1 and "%s"; see %s/log)\n' "$1" "$rc" "$6" "$WORK/$dir"
+    status=1
+  fi
+}
+
+refuse block_species_order dip "" $'species = C O\ncentral_species = 1' $'species = O C\ncentral_species = 2' \
+  "must list the species of the input file"
+refuse bond_rcut_missing dip "" $'rcut = 4.5\n' "" "site_bond needs rcut > 0 and delta > 0"
+refuse bond_delta_missing dip "" $'delta = 0.3\n' "" "site_bond needs rcut > 0 and delta > 0"
+refuse bond_zeta_fraction dip "" $'zeta = 2\ndelta = 0.3' $'zeta = 2.5\ndelta = 0.3' "site_bond zeta must be a whole number"
+refuse soap_zeta_fraction dip "" $'zeta = 2\ndelta = 0.7' $'zeta = 2.5\ndelta = 0.7' "must be a whole number >= 1"
+refuse central_species_twice dip "" "central_species = 2" "central_species = 1" "needs its own central_species"
+refuse n_channels_not_integer dip "" "n_channels = 3" "n_channels = 3.5" "could not read the value of n_channels"
+refuse use_bond_not_logical dip "" "use_bond = .true." "use_bond = yes" "could not read the value of use_bond"
+refuse species_pairs_false dip "" "species_pairs = .true." "species_pairs = .false." "species_pairs = false is not implemented"
+refuse cross_channels_too_many pol "" "cross_channels = 2" "cross_channels = 4" "exceeds n_channels"
+refuse no_gap_end dip "" "_4.dat'"$'\ngap_end' "_4.dat'" "a site_bond block has no gap_end"
+refuse write_soap dip "write_soap = .true." "" "" "write_soap and write_derivatives"
 exit $status

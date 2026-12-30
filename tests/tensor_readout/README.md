@@ -37,3 +37,11 @@ the sum over MPI ranks and the output, and it shows that the tensor code path
 (`get_tensor_soap`) builds the same SOAP vectors as the energy code path
 (`get_gap_soap`). It does not show that a model trained in Python is
 reproduced: that needs a trained model and its Python predictions.
+
+## Refusals
+
+After the comparison, `run.sh` breaks the model one way at a time (a missing
+site_bond `rcut` or `delta`, a soap_turbo block with its species in another
+order, a keyword value of the wrong type, a block without `gap_end`, a
+non-integer `zeta`, ...) and requires each run to stop with exit status 1 and
+its own error message, rather than run on to an answer.

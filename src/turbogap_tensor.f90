@@ -159,10 +159,23 @@ contains
          if (any(model%soap_turbo_hypers(1:model%n_soap_turbo)%is_dipole_model)) then
             call refuse("a tensor_readout block cannot be combined with a soap_turbo dipole block")
          end if
+!        central_species counts in the block's own species list, while the
+!        readout geometry and the bond blocks count in the input file's, and
+!        the bond blocks compare SOAP vectors of different blocks. So every
+!        block lists the input file's species in the same order, as the
+!        tensor_readout block must.
 !        One soap_turbo block per species, each for that species alone: a block
 !        for all species (central_species = 0) or two for one species would
 !        add the same atoms twice
          do i = 1, model%n_soap_turbo
+            if (model%soap_turbo_hypers(i)%n_species /= model%n_species) then
+               call refuse("each soap_turbo block of a dipole/polarisability model must list the species of "// &
+                           "the input file, in the same order")
+            else if (any(model%soap_turbo_hypers(i)%species_types(1:model%n_species) /= &
+                         params%species_types(1:model%n_species))) then
+               call refuse("each soap_turbo block of a dipole/polarisability model must list the species of "// &
+                           "the input file, in the same order")
+            end if
             if (model%soap_turbo_hypers(i)%central_species < 1 .or. &
                 model%soap_turbo_hypers(i)%central_species > model%n_species .or. &
                 count(model%soap_turbo_hypers(1:model%n_soap_turbo)%central_species == &

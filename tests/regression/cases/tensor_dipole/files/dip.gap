@@ -3,6 +3,7 @@ target = dipole
 rcut = 3.0
 n_channels = 3
 cross_channels = 0
+species_pairs = .true.
 use_soap = .true.
 use_2b = .false.
 use_3b = .false.

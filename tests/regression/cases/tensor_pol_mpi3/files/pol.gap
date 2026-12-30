@@ -3,6 +3,7 @@ target = polarisability
 rcut = 3.0
 n_channels = 3
 cross_channels = 2
+species_pairs = .true.
 use_soap = .true.
 use_2b = .false.
 use_3b = .false.

@@ -49,6 +49,8 @@ contains
       iostatus = 0
       do while (keyword /= "gap_end" .and. iostatus == 0)
          read (unit, *, iostat=iostatus) keyword
+!        End of file: keyword still holds the previous line's, so leave now
+         if (iostatus /= 0) exit
          !> @kw target
          !> What the model predicts: dipole (3 numbers per frame) or polarisability (6 numbers, in
          !> the order xx yy zz xy yz zx). The tensor_readout block must come before the soap_turbo
@@ -57,6 +59,7 @@ contains
          if (keyword == "target") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_string
+            call check_value(iostatus, "tensor_readout", keyword)
             if (tensor_string == "dipole" .or. tensor_string == "1") then
                readout%model_type = model_dipole
             else if (tensor_string == "polarisability" .or. tensor_string == "polarizability" .or. &
@@ -73,6 +76,7 @@ contains
          else if (keyword == "rcut") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%rcut
+            call check_value(iostatus, "tensor_readout", keyword)
             !> @kw n_channels
             !> Number of radial channels C of the readout geometry (warped Chebyshev polynomials times
             !> the cutoff function).
@@ -80,6 +84,7 @@ contains
          else if (keyword == "n_channels") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%n_channels
+            call check_value(iostatus, "tensor_readout", keyword)
             !> @kw cross_channels
             !> Number of radial channels of the cross group of a polarisability model; it cannot exceed
             !> n_channels. Must be 0 for a dipole model.
@@ -87,6 +92,7 @@ contains
          else if (keyword == "cross_channels") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%cross_channels
+            call check_value(iostatus, "tensor_readout", keyword)
 !   Radial channels of the bond descriptor; only needed with site_bond blocks
             !> @kw bond_channels
             !> Number of radial channels of the bond descriptor. Only needed when the file has
@@ -95,6 +101,7 @@ contains
          else if (keyword == "bond_channels") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%bond_channels
+            call check_value(iostatus, "tensor_readout", keyword)
             !> @kw bond_l_max
             !> Legendre order of the bond descriptor. Only needed when the file has site_bond blocks;
             !> it must be the order this build implements (bond_lmax in types.f90).
@@ -102,6 +109,7 @@ contains
          else if (keyword == "bond_l_max") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, bond_l_max
+            call check_value(iostatus, "tensor_readout", keyword)
 !   Which site models the file holds. All four flags are required: the blocks of
 !   the models in use follow in this fixed order, soap_turbo (one per central
 !   species), site_2b, site_3b (the same), then site_bond (one per bond type).
@@ -112,6 +120,7 @@ contains
          else if (keyword == "use_soap") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%use_soap
+            call check_value(iostatus, "tensor_readout", keyword)
             n_flags = n_flags + 1
             !> @kw use_2b
             !> Whether the model has a two-body (radial distribution) site model. Not implemented:
@@ -119,6 +128,7 @@ contains
          else if (keyword == "use_2b") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, use_2b
+            call check_value(iostatus, "tensor_readout", keyword)
             n_flags = n_flags + 1
             !> @kw use_3b
             !> Whether the model has a three-body (angular power spectrum) site model. Not
@@ -126,6 +136,7 @@ contains
          else if (keyword == "use_3b") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, use_3b
+            call check_value(iostatus, "tensor_readout", keyword)
             n_flags = n_flags + 1
             !> @kw use_bond
             !> Whether the model has the two-ended bond site model: one site_bond block per bond type,
@@ -134,6 +145,7 @@ contains
          else if (keyword == "use_bond") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%use_bond
+            call check_value(iostatus, "tensor_readout", keyword)
             n_flags = n_flags + 1
 !   The remaining keywords are hard-coded choices: parsed only to refuse
 !   a model that was fitted with something else.
@@ -144,7 +156,8 @@ contains
             backspace (unit)
             allocate (tensor_species(1:size(species_types)))
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_species
-            if (iostatus /= 0 .or. any(tensor_species /= species_types)) then
+            call check_value(iostatus, "tensor_readout", keyword)
+            if (any(tensor_species /= species_types)) then
                write (*, *) "ERROR: tensor_readout species must match the input file species, in the same order"
                call turbogap_abort()
             end if
@@ -155,6 +168,7 @@ contains
          else if (keyword == "radial") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_string
+            call check_value(iostatus, "tensor_readout", keyword)
             if (tensor_string /= "chebyshev_warped") then
                write (*, *) "ERROR: tensor_readout radial must be chebyshev_warped, got ", trim(tensor_string)
                call turbogap_abort()
@@ -165,6 +179,7 @@ contains
          else if (keyword == "cutoff_function") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_string
+            call check_value(iostatus, "tensor_readout", keyword)
             if (tensor_string /= "cosine2") then
                write (*, *) "ERROR: tensor_readout cutoff_function must be cosine2, got ", trim(tensor_string)
                call turbogap_abort()
@@ -175,10 +190,7 @@ contains
          else if (keyword == "species_pairs") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_logical
-            if (iostatus /= 0) then
-               write (*, *) "ERROR: tensor_readout species_pairs must be a logical (.true. or .false.)"
-               call turbogap_abort()
-            end if
+            call check_value(iostatus, "tensor_readout", keyword)
             if (.not. tensor_logical) then
                write (*, *) "ERROR: tensor_readout species_pairs = false is not implemented"
                call turbogap_abort()
@@ -188,12 +200,14 @@ contains
          else if (keyword == "unit_vector") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, tensor_logical
+            call check_value(iostatus, "tensor_readout", keyword)
             if (.not. tensor_logical) then
                write (*, *) "ERROR: tensor_readout unit_vector must be true (full bond vectors are not implemented)"
                call turbogap_abort()
             end if
          end if
       end do
+      call check_block_end(iostatus, "tensor_readout")
       readout%is_tensor = (readout%model_type /= model_energy)
       if (.not. readout%is_tensor) then
          write (*, *) "ERROR: the tensor_readout block has no target keyword"
@@ -277,6 +291,8 @@ contains
       iostatus = 0
       do while (keyword /= "gap_end" .and. iostatus == 0)
          read (unit, *, iostat=iostatus) keyword
+!        End of file: keyword still holds the previous line's, so leave now
+         if (iostatus /= 0) exit
          !> @kw bond_type
          !> Which pair of species this block's bonds join, as (t_i - 1)*n_species + t_j with t_i the
          !> species index of the centre atom and t_j that of its neighbour.
@@ -284,6 +300,7 @@ contains
          if (keyword == "bond_type") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, bond_type
+            call check_value(iostatus, "site_bond", keyword)
             !> @kw rcut
             !> Bond cutoff radius: every neighbour closer than this is a bond. All site_bond blocks of a
             !> file must use the same value.
@@ -291,6 +308,7 @@ contains
          else if (keyword == "rcut") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%rcut
+            call check_value(iostatus, "site_bond", keyword)
             !> @kw n_bond
             !> Length of the bond descriptor, bond_channels**2 * n_species * (bond_l_max + 1). It is
             !> checked against bond_channels and bond_l_max, and tells the reader where each column of
@@ -299,17 +317,20 @@ contains
          else if (keyword == "n_bond") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, n_bond
+            call check_value(iostatus, "site_bond", keyword)
             !> @kw zeta
             !> Exponent the product of the three kernels (bond descriptor and the SOAP vectors of both end
             !> atoms) is raised to. Rounded to the nearest integer.
          else if (keyword == "zeta") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%zeta
+            call check_value(iostatus, "site_bond", keyword)
             !> @kw delta
             !> Scale of this block's kernel; the bond scalars are multiplied by its square.
          else if (keyword == "delta") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%delta
+            call check_value(iostatus, "site_bond", keyword)
             !> @kw n_columns
             !> Number of weight columns of this block: 1 for a dipole model, 2 for a polarisability
             !> model.
@@ -317,6 +338,7 @@ contains
          else if (keyword == "n_columns") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, readout%bond(n)%n_columns
+            call check_value(iostatus, "site_bond", keyword)
             !> @kw desc_sparse
             !> File holding the sparse bonds, one value per line and one sparse bond after another: the
             !> bond descriptor (n_bond values), then the SOAP vector of the centre atom, then that of the
@@ -325,6 +347,7 @@ contains
          else if (keyword == "desc_sparse") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, bond_file_desc
+            call check_value(iostatus, "site_bond", keyword)
             !> @kw alphas_sparse
             !> File holding the weights, one line of n_columns values per sparse bond. Its line count
             !> sets the number of sparse bonds.
@@ -332,8 +355,10 @@ contains
          else if (keyword == "alphas_sparse") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, bond_file_alphas
+            call check_value(iostatus, "site_bond", keyword)
          end if
       end do
+      call check_block_end(iostatus, "site_bond")
 !   bond_type = (t_i - 1)*n_species + t_j, the order the Python fit uses
       if (bond_type < 1 .or. bond_type > n_species**2) then
          write (*, *) "ERROR: site_bond bond_type must be between 1 and n_species**2, got ", bond_type
@@ -345,6 +370,12 @@ contains
       end if
       readout%bond(n)%central_species = (bond_type - 1)/n_species + 1
       readout%bond(n)%neighbor_species = mod(bond_type - 1, n_species) + 1
+!   Both default to 0, which would drop the bond term without a word
+      if (readout%bond(n)%rcut <= 0.d0 .or. readout%bond(n)%delta <= 0.d0) then
+         write (*, *) "ERROR: site_bond needs rcut > 0 and delta > 0; block", n, "has rcut =", readout%bond(n)%rcut, &
+            " and delta =", readout%bond(n)%delta
+         call turbogap_abort()
+      end if
       if (n_bond /= readout%bond_channels**2*n_species*(bond_lmax + 1)) then
          write (*, *) "ERROR: site_bond n_bond =", n_bond, " but bond_channels =", readout%bond_channels, &
             " gives bond descriptors of length", readout%bond_channels**2*n_species*(bond_lmax + 1)
@@ -444,7 +475,11 @@ contains
       open (newunit=unit_number, file=file_desc, status="old")
       do i = 1, n_sparse
          do j = 1, dim
-            read (unit_number, *) Qs(j, i)
+            read (unit_number, *, iostat=iostatus) Qs(j, i)
+            if (iostatus /= 0) then
+               write (*, *) "ERROR: could not read value", (i - 1)*dim + j, "of ", trim(file_desc)
+               call turbogap_abort()
+            end if
          end do
       end do
       close (unit_number)
@@ -487,6 +522,32 @@ contains
       end select
 !   END YOUR CODE
 
+   end subroutine
+!**************************************************************************
+
+!**************************************************************************
+! A keyword's value that does not read as the type it needs: stop here with
+! the keyword's name. Left alone, the failed read would end the block, and so
+! the whole .gap parse, and a later check would give an unrelated message.
+   subroutine check_value(iostatus, block, keyword)
+      integer, intent(in) :: iostatus
+      character(len=*), intent(in) :: block, keyword
+      if (iostatus /= 0) then
+         write (*, *) "ERROR: ", block, " block: could not read the value of ", trim(keyword)
+         call turbogap_abort()
+      end if
+   end subroutine
+!**************************************************************************
+
+!**************************************************************************
+! The keyword loop of a block ends at gap_end, or at the end of the file
+   subroutine check_block_end(iostatus, block)
+      integer, intent(in) :: iostatus
+      character(len=*), intent(in) :: block
+      if (iostatus /= 0) then
+         write (*, *) "ERROR: a ", block, " block has no gap_end"
+         call turbogap_abort()
+      end if
    end subroutine
 !**************************************************************************
 
