@@ -3,15 +3,18 @@
 # gen.py          model files under gap/, as run.sh stages them
 # gen.py --flat   every file in the current directory, as a regression case's
 #                 files/ directory holds them (tests/regression/cases/tensor_*)
+# --small         fewer sparse points and a shorter SOAP vector: the same terms
+#                 and code paths in a tenth of the lines (the regression cases)
 import numpy as np, os, sys
 G = '' if '--flat' in sys.argv[1:] else 'gap/'
 rng = np.random.default_rng(7)
-T, NMAX, LMAX = 2, 3, 3
+SMALL = '--small' in sys.argv[1:]
+T, NMAX, LMAX = (2, 2, 2) if SMALL else (2, 3, 3)
 DIM = (T*NMAX)*(T*NMAX+1)//2*(LMAX+1)
 RC_SOAP, RC_READ, RC_BOND = 3.5, 3.0, 4.5
 C, CX, CB, LB = 3, 2, 2, 2
 NB = CB*CB*T*(LB+1)
-M = 9
+M = 3 if SMALL else 9
 L = 6.0
 # structure
 n = 12
@@ -70,7 +73,7 @@ for target, D, K in (('dipole', 3, C*T), ('polarisability', 6, 2*C*T + (CX*T)*(C
             f.write(soap_block(cs+1, f"n_columns = {K}\ndesc_sparse = '{G}Qs_{cs+1}.dat'\n"
                                      f"alphas_sparse = '{G}alphas_{tag}_{cs+1}.dat'\n"))
         for bt in range(1, T*T+1):
-            mb = 5 + bt
+            mb = 1 + (bt + 1)//2 if SMALL else 5 + bt   # blocks of different sizes
             Q = np.vstack([unit_cols(rng.random((NB, mb))-0.5), unit_cols(rng.random((DIM, mb))),
                            unit_cols(rng.random((DIM, mb)))])
             dump(f'bond_{tag}_{bt}.dat', Q)
