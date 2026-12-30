@@ -240,7 +240,7 @@ footer {
 <header class="masthead">
 <p class="eyebrow">TurboGAP &middot; keyword reference</p>
 <h1>Keywords</h1>
-<p class="lede">388 keywords across the input file and the potential (.gap) file. Types and defaults are read out of <code>src/types.f90</code>, and the rest out of the branch in <code>src/read_files.f90</code> that parses the keyword, so nothing here is transcribed by hand.</p>
+<p class="lede">389 keywords across the input file and the potential (.gap) file. Types and defaults are read out of <code>src/types.f90</code>, and the rest out of the branch in <code>src/read_files.f90</code> that parses the keyword, so nothing here is transcribed by hand.</p>
 </header>
 <nav class="rail" aria-label="Groups">
 <p class="railhead">the input file</p>
@@ -261,7 +261,7 @@ footer {
 <a href="#distance-2b"><span>distance_2b</span><span class="n">7</span></a>
 <a href="#angle-3b"><span>angle_3b</span><span class="n">9</span></a>
 <a href="#core-pot"><span>core_pot</span><span class="n">3</span></a>
-<a href="#tensor-readout"><span>tensor_readout</span><span class="n">15</span></a>
+<a href="#tensor-readout"><span>tensor_readout</span><span class="n">16</span></a>
 <a href="#site-bond"><span>site_bond</span><span class="n">8</span></a>
 </nav>
 <main>
@@ -3615,6 +3615,14 @@ footer {
 <td class="un"></td>
 <td class="de">Number of radial channels of the cross group of a polarisability model; it cannot exceed n_channels. Must be 0 for a dipole model.</td>
 <td class="dp"><span class="dep">see <code>n_channels</code></span></td>
+</tr>
+<tr data-h="cross_l_max legendre order of the 3b site model&#x27;s angular kernel. only written in a file with a 3b site model (use_3b = true), which this build refuses." data-m="">
+<td class="kw"><code>cross_l_max</code></td>
+<td class="ty">integer</td>
+<td class="df"></td>
+<td class="un"></td>
+<td class="de">Legendre order of the 3b site model&#x27;s angular kernel. Only written in a file with a 3b site model (use_3b = true), which this build refuses.</td>
+<td class="dp"><span class="dep">see <code>use_3b</code></span></td>
 </tr>
 <tr data-h="cutoff_function cutoff function the model was fitted with. only cosine2 (the squared cosine) is implemented; the keyword is read so that a model fitted with anything else is refused." data-m="">
 <td class="kw"><code>cutoff_function</code></td>

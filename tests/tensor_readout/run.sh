@@ -152,6 +152,8 @@ refuse soap_zeta_fraction dip "" $'zeta = 2\ndelta = 0.7' $'zeta = 2.5\ndelta = 
 refuse central_species_twice dip "" "central_species = 2" "central_species = 1" "needs its own central_species"
 refuse n_channels_not_integer dip "" "n_channels = 3" "n_channels = 3.5" "could not read the value of n_channels"
 refuse use_bond_not_logical dip "" "use_bond = .true." "use_bond = yes" "could not read the value of use_bond"
+refuse cross_l_max_not_integer dip "" "bond_l_max = 2" $'bond_l_max = 2\ncross_l_max = 1.5' \
+  "could not read the value of cross_l_max"
 refuse species_pairs_false dip "" "species_pairs = .true." "species_pairs = .false." "species_pairs = false is not implemented"
 refuse cross_channels_too_many pol "" "cross_channels = 2" "cross_channels = 4" "exceeds n_channels"
 refuse no_gap_end dip "" "_4.dat'"$'\ngap_end' "_4.dat'" "a site_bond block has no gap_end"

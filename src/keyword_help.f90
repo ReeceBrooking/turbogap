@@ -3247,6 +3247,14 @@ contains
          write (*, '(A)') ''
       end if
       if (every .or. gap_only) then
+         write (*, '(A)') '  cross_l_max                          [integer]'
+         write (*, '(A)') '      Legendre order of the 3b site model''s angular kernel. Only written'
+         write (*, '(A)') '      in a file with a 3b site model (use_3b = true), which this build'
+         write (*, '(A)') '      refuses.'
+         write (*, '(A)') '      -> see use_3b'
+         write (*, '(A)') ''
+      end if
+      if (every .or. gap_only) then
          write (*, '(A)') '  cutoff_function                      [string, default cosine2]'
          write (*, '(A)') '      Cutoff function the model was fitted with. Only cosine2 (the squared'
          write (*, '(A)') '      cosine) is implemented; the keyword is read so that a model fitted'

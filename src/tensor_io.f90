@@ -40,7 +40,7 @@ contains
       character*8, allocatable :: tensor_species(:)
       logical :: tensor_logical
       logical :: use_soap, use_2b, use_3b
-      integer :: n_flags, bond_l_max
+      integer :: n_flags, bond_l_max, cross_l_max
 
 !     A second block would replace settings the soap_turbo blocks already
 !     loaded against
@@ -124,6 +124,15 @@ contains
          else if (keyword == "bond_l_max") then
             backspace (unit)
             read (unit, *, iostat=iostatus) cjunk, cjunk, bond_l_max
+            call check_value(iostatus, "tensor_readout", keyword)
+            !> @kw cross_l_max
+            !> Legendre order of the 3b site model's angular kernel. Only written in a file with a 3b
+            !> site model (use_3b = true), which this build refuses.
+            !> @see use_3b
+            !> @type integer
+         else if (keyword == "cross_l_max") then
+            backspace (unit)
+            read (unit, *, iostat=iostatus) cjunk, cjunk, cross_l_max
             call check_value(iostatus, "tensor_readout", keyword)
 !   Which site models the file holds. All four flags are required; only the
 !   SOAP model (one soap_turbo block per species) and the bond model (one
