@@ -11,12 +11,19 @@
 # of the same descriptor (write_soap), so the test also checks that the tensor
 # code path builds the same SOAP vectors as the energy code path.
 #
+# Before that, tensor_test.f90 (unit checks of each routine against
+# hand-computed numbers) is built against lib/libturbogap.a and run. After it,
+# a series of broken models must each be refused with its own message.
+#
 # Environment:
 #   TURBOGAP_BIN      binary under test (default: <repo>/bin/turbogap)
 #   TURBOGAP_PYTHON   python with numpy (default: python3)
 #   TURBOGAP_RANKS    MPI ranks for the tensor runs (default: 3)
 #   TURBOGAP_TENSOR_TOL  relative tolerance (default: 1e-10)
 #   TURBOGAP_KEEP     keep the staging directory for inspection
+#   LIBDIR, INCDIR    library and modules tensor_test is built against
+#                     (default: <repo>/lib, <repo>/include)
+#   MPIFC, FFLAGS, LIBS   compiler, flags and libraries for tensor_test
 #
 # Usage: run.sh
 
@@ -29,6 +36,12 @@ BIN=${TURBOGAP_BIN:-$repo/bin/turbogap}
 PY=${TURBOGAP_PYTHON:-python3}
 RANKS=${TURBOGAP_RANKS:-3}
 TOL=${TURBOGAP_TENSOR_TOL:-1e-10}
+# LIBDIR/INCDIR let another object tree (lib-dbg, ...) be tested
+LIBDIR=${LIBDIR:-$repo/lib}
+INCDIR=${INCDIR:-$repo/include}
+MPIFC=${MPIFC:-mpif90}
+FFLAGS=${FFLAGS:--O2 -g}
+LIBS=${LIBS:--llapack -lblas}
 WORK=${TMPDIR:-/tmp}/turbogap_tensor_readout.$$
 # shellcheck source=../mpi_oversubscribe.sh
 . "$here/../mpi_oversubscribe.sh"
@@ -44,6 +57,14 @@ die() {
 mkdir -p "$WORK" || die "cannot create $WORK"
 [ -n "${TURBOGAP_KEEP:-}" ] || trap 'rm -rf "$WORK"' EXIT
 cd "$WORK" || die "cannot enter $WORK"
+
+# Unit checks first: tensor_test.f90, linked against the library the build
+# made, so the routines under test are the ones that ship
+[ -f "$LIBDIR/libturbogap.a" ] || die "$LIBDIR/libturbogap.a is missing; run make in $repo first"
+$MPIFC $FFLAGS -I"$INCDIR" -o tensor_test "$here/tensor_test.f90" "$LIBDIR/libturbogap.a" $LIBS -fopenmp ||
+  die "building tensor_test failed"
+status=0
+./tensor_test || status=1
 "$PY" "$here/gen.py" || die "gen.py failed"
 
 # run <tag> <ranks>: one single-point run in its own directory
@@ -57,7 +78,6 @@ run() {
 run energy 1
 cp run_energy/soap_1.dat run_energy/soap_2.dat . || die "the energy run wrote no SOAP vectors"
 
-status=0
 for tag in dip pol; do
   run "$tag" "$RANKS"
   "$PY" "$here/ref.py" "$tag" > "ref_$tag" || die "ref.py failed for $tag"
@@ -81,6 +101,8 @@ done
 # refuse <name> <model> <input line> <old> <new> <message>: the model with one
 # edit (old -> new in its .gap file, plus an extra input line if given) must
 # stop with exit status 1 and print the message, not run on to an answer.
+# old = @soap_first moves the first soap_turbo block before tensor_readout;
+# new = no_n_columns then also takes that block's n_columns line out.
 refuse() {
   local dir="refuse_$1"
   mkdir "$dir" && cp -r gap "$dir/" && cp "input_$2" "$dir/input" && ln -s ../atoms.xyz "$dir/" || die "staging $dir"
@@ -89,8 +111,17 @@ refuse() {
 import sys
 path, old, new = sys.argv[1:]
 s = open(path).read()
-if old and old not in s: sys.exit(f'{old!r} is not in {path}')
-open(path, 'w').write(s.replace(old, new, 1) if old else s)
+if old == '@soap_first':
+    blocks = s.split('gap_beg ')
+    blocks[1], blocks[2] = blocks[2], blocks[1]
+    if new == 'no_n_columns':
+        blocks[1] = '\n'.join(l for l in blocks[1].split('\n') if not l.startswith('n_columns'))
+    s = 'gap_beg '.join(blocks)
+elif old:
+    if old not in s:
+        sys.exit(f'{old!r} is not in {path}')
+    s = s.replace(old, new, 1)
+open(path, 'w').write(s)
 PYEOF
   (cd "$dir" && OMP_NUM_THREADS=1 mpirun ${MPI_OVERSUBSCRIBE:-} -np 1 "$BIN" predict > log 2>&1)
   local rc=$?
@@ -114,5 +145,7 @@ refuse use_bond_not_logical dip "" "use_bond = .true." "use_bond = yes" "could n
 refuse species_pairs_false dip "" "species_pairs = .true." "species_pairs = .false." "species_pairs = false is not implemented"
 refuse cross_channels_too_many pol "" "cross_channels = 2" "cross_channels = 4" "exceeds n_channels"
 refuse no_gap_end dip "" "_4.dat'"$'\ngap_end' "_4.dat'" "a site_bond block has no gap_end"
+refuse soap_block_before_readout dip "" @soap_first "" "no tensor_readout block came before it"
+refuse energy_block_in_tensor_model dip "" @soap_first no_n_columns "each after the tensor_readout block"
 refuse write_soap dip "write_soap = .true." "" "" "write_soap and write_derivatives"
 exit $status

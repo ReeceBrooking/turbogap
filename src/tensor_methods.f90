@@ -15,13 +15,19 @@
 !
 ! get_readout_sizes is in tensor_io.f90. add_bond_blocks and get_tensor_soap,
 ! which loop over the model's blocks, are in turbogap_tensor.f90 and call the
-! routines here. bin/tensor_test checks each routine against hand-computed
-! numbers.
+! routines here. tests/tensor_readout/tensor_test.f90 checks each routine
+! against hand-computed numbers.
 
 module tensor_methods
 
    use types, only: model_dipole, model_polarisability, bond_lmax
    use error, only: turbogap_abort
+
+   implicit none
+
+   private
+   public :: cosine_cutoff, radial_basis, get_readout_geometry, get_site_scalars, contract_readout, &
+             legendre_polynomials, get_bond_descriptors, get_bond_geometry, get_soap_kernels, get_bond_scalars
 
 contains
 

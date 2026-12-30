@@ -250,8 +250,7 @@ LIB_DIR=lib$(BUILD_TAG)
 
 F90_OPTS += $(F90_MOD_DIR_OPT) $(INC_DIR)
 
-# STAGED: tensor_test checks the tensor_methods routines one by one
-PROGRAMS := turbogap tensor_test
+PROGRAMS := turbogap
 
 
 

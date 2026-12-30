@@ -6916,10 +6916,15 @@ contains
       close (10)
 !   The blocks the tensor_readout flags declare must all be there
       if (readout%is_tensor) then
+!     A soap_turbo block before the tensor_readout block was read as an energy
+!     block, so it has no tensor weights
          counter = 0
-         if (n_soap_turbo > 0) counter = count(soap_turbo_hypers(1:n_soap_turbo)%n_columns > 0)
-         if (counter /= size(params%species_types)) then
-            write (*, *) "ERROR: use_soap needs one soap_turbo block per species, found", counter
+         do i = 1, n_soap_turbo
+            if (allocated(soap_turbo_hypers(i)%alphas_tensor)) counter = counter + 1
+         end do
+         if (counter /= n_soap_turbo .or. n_soap_turbo /= size(params%species_types)) then
+            write (*, *) "ERROR: a dipole/polarisability model needs one soap_turbo block per species, each after the ", &
+               "tensor_readout block and with n_columns; found", n_soap_turbo, "blocks,", counter, "of them after it"
             call turbogap_abort()
          end if
          if (readout%use_bond .and. readout%n_bond_blocks /= size(params%species_types)**2) then

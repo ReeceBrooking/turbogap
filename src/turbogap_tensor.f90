@@ -13,7 +13,6 @@
 ! soap_turbo dipole block of the energy code path (is_dipole_model).
 module turbogap_tensor
 
-   use kinds, only: dp
    use types, only: input_parameters, tensor_readout, soap_turbo, model_energy, model_polarisability, bond_lmax
    use turbogap_comm, only: comm_t, comm_bcast, comm_sum_all
    use turbogap_structure, only: state_t
@@ -37,7 +36,7 @@ module turbogap_tensor
    private
    public :: tensor_setup
    public :: evaluate_tensor
-!  Public for tensor_test.f90 only; evaluate_tensor is the caller
+!  Public for tests/tensor_readout/tensor_test.f90 only; evaluate_tensor is the caller
    public :: add_bond_blocks
 
 ! SOAP kernels of one site_bond block, computed once per frame by
@@ -69,20 +68,6 @@ contains
          call comm_bcast(comm, readout%model_type)
          readout%is_tensor = (readout%model_type /= model_energy)
          if (.not. readout%is_tensor) return
-
-!        Rank 0, before anything is sent: a soap_turbo block that came before
-!        the tensor_readout block in the file was read as an energy block and
-!        has no tensor weights. The other ranks are waiting on the broadcast
-!        below, so rank 0 alone ends the run.
-         if (comm%is_root) then
-            do i = 1, model%n_soap_turbo
-               if (model%soap_turbo_hypers(i)%n_columns /= readout%n_columns .or. &
-                   .not. allocated(model%soap_turbo_hypers(i)%alphas_tensor)) then
-                  call refuse("the tensor_readout block must come before every soap_turbo block, "// &
-                              "and each of those needs n_columns")
-               end if
-            end do
-         end if
 
          call comm_bcast(comm, readout%rcut)
          call comm_bcast(comm, readout%n_channels)
@@ -243,11 +228,11 @@ contains
 
 !     The frame total: 3 numbers (dipole) or 6 (polarisability, Voigt order
 !     xx yy zz xy yz zx)
-      real(dp) :: tensor(1:6)
+      real*8 :: tensor(1:6)
 !     Readout geometry v(1:D, 1:K, i) of this rank's atoms, i = i_beg .. i_end
-      real(dp), allocatable :: v(:, :, :)
+      real*8, allocatable :: v(:, :, :)
 !     Bond model: SOAP vector of every atom of the frame, column = atom id
-      real(dp), allocatable :: soap_store(:, :)
+      real*8, allocatable :: soap_store(:, :)
       integer, allocatable :: i_beg_list(:)
       integer, allocatable :: i_end_list(:)
       integer, allocatable :: j_beg_list(:)
@@ -334,14 +319,14 @@ contains
 !     One frame of trajectory_out.xyz: species and positions, with the tensor in
 !     the header as dipole="..." or pol="...", the keys the TNEP Python reads.
       subroutine write_frame(t)
-         real(dp), intent(in) :: t(:)
+         real*8, intent(in) :: t(:)
          character(len=256) :: header
          logical :: write_property(1:size(params%write_property))
          logical :: write_array_property(1:size(params%write_array_property))
 !        write_extxyz takes these whether or not it writes them; none is written
-         real(dp) :: no_sites(1:3, 1:1)
-         real(dp) :: no_values(1:1)
-         real(dp) :: no_virial(1:3, 1:3)
+         real*8 :: no_sites(1:3, 1:1)
+         real*8 :: no_values(1:1)
+         real*8 :: no_virial(1:3, 1:3)
          logical :: no_fix(1:3, 1:1)
 !        Left unallocated: write_extxyz then writes no local-property columns
          logical, allocatable :: no_local_properties(:)
@@ -625,7 +610,7 @@ contains
       n_atom_pairs = 0
       k = 0
       do i = 1, n_sites0
-         wanted = (species0(1, i) == hyper%central_species .or. hyper%central_species == 0)
+         wanted = (species0(1, i) == hyper%central_species)
          if (wanted) n_sites = n_sites + 1
          do j = 1, n_neigh0(i)
             k = k + 1
@@ -646,7 +631,7 @@ contains
       k2 = 0
       i2 = 0
       do i = 1, n_sites0
-         wanted = (species0(1, i) == hyper%central_species .or. hyper%central_species == 0)
+         wanted = (species0(1, i) == hyper%central_species)
          if (.not. wanted) then
             k = k + n_neigh0(i)
             cycle
@@ -702,9 +687,7 @@ contains
          end do
       end if
 #else
-      write (*, *) "ERROR: tensor (dipole/polarisability) models are not available in the GPU build; ", &
-         "run them with the CPU build (bin/turbogap)"
-      call turbogap_abort()
+!   Not reached: tensor_setup refuses the GPU build
 #endif
 
    end subroutine

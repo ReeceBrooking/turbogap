@@ -38,9 +38,10 @@ contains
       character*64 :: tensor_string
       character*8, allocatable :: tensor_species(:)
       logical :: tensor_logical
-      logical :: use_2b, use_3b
+      logical :: use_soap, use_2b, use_3b
       integer :: n_flags, bond_l_max
 
+      use_soap = .false.
       use_2b = .false.
       use_3b = .false.
       n_flags = 0
@@ -126,7 +127,7 @@ contains
             !> @type logical
          else if (keyword == "use_soap") then
             backspace (unit)
-            read (unit, *, iostat=iostatus) cjunk, cjunk, readout%use_soap
+            read (unit, *, iostat=iostatus) cjunk, cjunk, use_soap
             call check_value(iostatus, "tensor_readout", keyword)
             n_flags = n_flags + 1
             !> @kw use_2b
@@ -244,7 +245,7 @@ contains
          write (*, *) "ERROR: the 2b and 3b site models are not implemented; use_2b and use_3b must be false"
          call turbogap_abort()
       end if
-      if (.not. readout%use_soap) then
+      if (.not. use_soap) then
          write (*, *) "ERROR: a tensor model needs its SOAP site model; use_soap must be true"
          call turbogap_abort()
       end if
@@ -522,8 +523,8 @@ contains
 !    reader that fills the fields it reads.
 !
 !    Set:  readout%n_dim      D   3 for a dipole, 6 for a polarisability
-!          readout%n_cross    K1  cross_channels * n_species
-!          readout%n_columns  K   dipole: C*T    polarisability: 2*C*T + K1*(K1+1)/2
+!          readout%n_columns  K   dipole: C*T    polarisability: 2*C*T + K1*(K1+1)/2,
+!                                 K1 = cross_channels * n_species
 !    From: readout%model_type (compare with model_dipole / model_polarisability),
 !          readout%n_channels (C), readout%cross_channels (C_x), n_species (T)
    subroutine get_readout_sizes(readout, n_species)
@@ -534,16 +535,17 @@ contains
       integer, intent(in) :: n_species
 !   In/out variables (inout, not out: the fields read from the file must survive)
       type(tensor_readout), intent(inout) :: readout
+!   Internal variables
+      integer :: n_cross
 
       select case (readout%model_type)
       case (model_dipole)
          readout%n_dim = 3
-         readout%n_cross = 0
          readout%n_columns = readout%n_channels*n_species
       case (model_polarisability)
          readout%n_dim = 6
-         readout%n_cross = readout%cross_channels*n_species
-         readout%n_columns = 2*readout%n_channels*n_species + readout%n_cross*(readout%n_cross + 1)/2
+         n_cross = readout%cross_channels*n_species
+         readout%n_columns = 2*readout%n_channels*n_species + n_cross*(n_cross + 1)/2
       end select
 
    end subroutine

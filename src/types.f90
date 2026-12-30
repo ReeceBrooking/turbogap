@@ -72,14 +72,10 @@ module types
       integer :: n_channels = 0        ! C
       integer :: cross_channels = 0    ! C_x
       integer :: bond_channels = 0     ! C_b: radial channels of the bond descriptor
-      ! Site models the file declares (use_soap, use_2b, use_3b, use_bond in the
-      ! tensor_readout block). Only soap and bond are implemented; use_bond says
-      ! whether site_bond blocks must follow.
-      logical :: use_soap = .false.
+      ! use_bond of the tensor_readout block: whether site_bond blocks follow
       logical :: use_bond = .false.
       ! Derived by get_readout_sizes (tensor_io.f90), never set by hand:
       integer :: n_dim = 0             ! D: 3 (dipole) or 6 (polarisability)
-      integer :: n_cross = 0           ! K1 = C_x * n_species
       integer :: n_columns = 0         ! K: columns of v_i
       ! The site_bond blocks, kept here so that they travel
       ! with the readout. n_bond_blocks = 0 for a model without them.

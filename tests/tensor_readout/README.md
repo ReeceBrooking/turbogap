@@ -19,6 +19,13 @@ tolerance. Nothing is downloaded and no trained model is needed.
 | `TURBOGAP_TENSOR_TOL` | relative tolerance (default `1e-10`)             |
 | `TURBOGAP_KEEP`       | keep the staging directory                       |
 
+## Unit checks
+
+`tensor_test.f90` checks each routine of the tensor path (the kernels in
+`src/tensor_methods.f90`, `get_readout_sizes` and `add_bond_blocks`) against
+numbers worked out by hand, one labelled check per feature. `run.sh` builds it
+against `lib/libturbogap.a` from `make` and runs it first.
+
 ## What is being compared
 
 `gen.py` writes a 12-atom C/O periodic cell and two models, one dipole and one
