@@ -338,7 +338,7 @@ program tensor_test
 
 ! get_bond_descriptors: Bond descriptors, the direct-sum path. Bond 1 at r = 2 along +x; bond 2 at
 ! r = 3.99, 60 degrees away, where the radial basis is about 2e-10. For bond 1
-! the moments then hold 0.25 + 2e-10, and taking bond 1's own 0.25 back out
+! the coefficients then hold 0.25 + 2e-10, and taking bond 1's own 0.25 back out
 ! keeps only about 7 digits of the 2e-10: the routine must sum over the other
 ! bonds directly. (At 60 degrees the three Legendre orders lose DIFFERENT
 ! digits; at 90 they lose the same fraction, which normalising would hide.)
@@ -519,7 +519,7 @@ program tensor_test
 ! The two lengths differ and neither radial vector reads the same backwards,
 ! so swapping the bond's own channel a with its partner's c, or reversing the
 ! channel order, changes the answer; and the partner direction has all three
-! components, so every entry of the second moment enters P_2.
+! components, so every m of l = 2 enters P_2.
    cos12 = 36.d0/49.d0
    ea = [1.d0, 0.125d0]/dsqrt(1.d0 + 0.125d0**2)
    eb = [1.d0, -0.5d0]/dsqrt(1.25d0)

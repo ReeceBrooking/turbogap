@@ -39,8 +39,8 @@ module types
    ! so named integer constants play that role. Compare against the names.
    integer, parameter :: model_energy = 0, model_dipole = 1, model_polarisability = 2
 
-   ! Legendre order of the bond descriptor that
-   ! get_bond_descriptors (tensor_methods.f90) is written for. The fit's value
+   ! Legendre order of the bond descriptor (get_bond_descriptors,
+   ! tensor_methods.f90, works for any value). The fit's value
    ! (gap_bond_lmax in the Python) is in the model file as bond_l_max, and a model
    ! with any other value is refused. The number of radial channels is read from
    ! the model file (bond_channels in the tensor_readout type below).

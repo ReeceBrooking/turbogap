@@ -22,7 +22,8 @@ module tensor_methods
 
    use kinds, only: dp
    use types, only: model_dipole, model_polarisability, bond_lmax
-   use error, only: turbogap_abort
+   use soap_turbo_angular, only: get_plm_array
+   use soap_turbo_functions, only: get_preflm
 
    implicit none
 
@@ -327,33 +328,40 @@ contains
 !    Entries beyond n_bonds are not read by the caller.
 !
 !    HOW THE SUM OVER k IS DONE. Looping over k for every j costs n_bonds**2
-!    steps. With L = 2 the Legendre polynomials are P_0 = 1, P_1 = x,
-!    P_2 = (3x**2 - 1)/2 with x = u_j . u_k, so the sum over k splits into
-!    three sums that do not depend on j ("moments"), one set per channel c and
-!    species t, accumulated in ONE pass over the bonds:
+!    steps. The spherical harmonic addition theorem, the factorisation SOAP's
+!    power spectrum rests on (get_soap, soap_turbo.f90), splits the angle into
+!    a part of j times a part of k:
 !
-!      M0 = sum_k R_c(r_k)                 1 number
-!      M1 = sum_k R_c(r_k) * u_k           3 numbers
-!      M2 = sum_k R_c(r_k) * u_k u_k^T     6 numbers (xx yy zz xy yz zx)
+!      P_l(u_j . u_k) = sum_{m=0..l} w_m (l-m)!/(l+m)! P_lm(z_j) P_lm(z_k) cos(m (phi_j - phi_k))
+!                     = sum_{m=0..l} w_m (l-m)!/(l+m)! Re[ Y_lm(u_j) conjg(Y_lm(u_k)) ]
+!
+!    with Y_lm(u) = P_lm(z) e^{i m phi} (unnormalised; z, phi the polar
+!    coordinates of u), w_0 = 1 and w_m = 2 for m > 0 (the m < 0 terms are the
+!    complex conjugates of the m > 0 ones, as in soap_turbo). The P_lm are
+!    soap_turbo's own (get_plm_array, soap_turbo_angular.f90), and
+!    (l-m)!/(l+m)! = 4 pi/(2l+1) * preflm**2 with soap_turbo's get_preflm. So
+!    the sum over k becomes, per channel c and species t, ONE set of
+!    coefficients accumulated in one pass over the bonds,
+!
+!      C_lm = sum_k R_c(r_k) conjg(Y_lm(u_k))          (L+1)(L+2)/2 complex numbers
 !
 !    and then for bond j
 !
-!      l = 0:  M0
-!      l = 1:  u_j . M1
-!      l = 2:  1.5 * u_j^T M2 u_j - 0.5 * M0
+!      A(l) = sum_m w_m (l-m)!/(l+m)! Re[ Y_lm(u_j) C_lm ]
 !
-!    The moments include k = j, which the formula excludes. Bond j's own term
-!    is R_c(r_j) * P_l(1) = R_c(r_j) for every l, so it is subtracted from the
+!    This holds for any bond_lmax, not only 2.
+!
+!    C includes k = j, which the formula excludes. Bond j's own term is
+!    R_c(r_j) * P_l(1) = R_c(r_j) for every l, so it is subtracted from the
 !    slot of j's own species.
 !
 !    That subtraction is exact arithmetic on paper but not in the computer: it
-!    leaves rounding noise of about 1e-16 times the size of the moments. When
-!    the other bonds contribute much less than bond j itself (j is the atom's
-!    only bond, or the others sit right at the cutoff), the noise is no longer
-!    small next to the answer, and scaling to unit length would blow it up. For
-!    such a bond, and only then, the sum over k is done directly, as the formula
-!    is written. This is rare, so the cost stays linear in the number of bonds.
-!    If bond_lmax is ever raised, the moments need one more set per order.
+!    leaves rounding noise of about 1e-16 times the size of C. When the other
+!    bonds contribute much less than bond j itself (j is the atom's only bond,
+!    or the others sit right at the cutoff), the noise is no longer small next
+!    to the answer, and scaling to unit length would blow it up. For such a
+!    bond, and only then, the sum over k is done directly, as the formula is
+!    written. This is rare, so the cost stays linear in the number of bonds.
    subroutine get_bond_descriptors(rjs, xyz, neighbor_species, n_species, rcut, n_channels, n_bonds, bond_entry, b)
 
       implicit none
@@ -365,23 +373,20 @@ contains
       integer, intent(out) :: n_bonds, bond_entry(:)
       real(dp), intent(out) :: b(:, :)
 !   Internal variables
-!   Per bond: radial basis, unit vector, species. Sized for the whole slice,
-!   so nothing is allocated here; only the first n_bonds entries are used.
+!   Per bond: radial basis, unit vector, species, harmonics. Sized for the
+!   whole slice, so nothing is allocated here; only the first n_bonds are used.
+!   The (l, m) index is soap_turbo's: k = 1 + l*(l+1)/2 + m, m = 0 .. l.
+      integer, parameter :: k_max = (bond_lmax + 1)*(bond_lmax + 2)/2
       real(dp) :: radial(1:n_channels, 1:size(rjs)), u(1:3, 1:size(rjs))
-      integer :: species(1:size(rjs))
-!   Moments, per channel c and species t
-      real(dp) :: M0(1:n_channels, 1:n_species), M1(1:3, 1:n_channels, 1:n_species), M2(1:6, 1:n_channels, 1:n_species)
+      integer :: species(1:size(rjs)), l_of(1:k_max), m_of(1:k_max)
+      complex(dp) :: Y(1:k_max, 1:size(rjs)), coeff(1:k_max, 1:n_channels, 1:n_species), eim(0:bond_lmax), e1
+      real(dp) :: plm(1:k_max), preflm(1:k_max), wlm(1:k_max)
 !   The sum over k for one bond j. Index order (l, t, c) is the order the
 !   descriptor index runs in, so A is copied into b as it lies in memory.
       real(dp) :: A(1:bond_lmax + 1, 1:n_species, 1:n_channels)
-      real(dp) :: w(1:6), norm_a, norm_r, small_sum, x, P(1:bond_lmax + 1)
-      integer :: j, k, jb, c, t, a_ch, idx, n_a
+      real(dp) :: norm_a, norm_r, small_sum, x, phi, P(1:bond_lmax + 1), pi
+      integer :: j, k, jb, c, t, a_ch, idx, n_a, l, m
 
-      if (bond_lmax /= 2) then
-         write (*, *) "ERROR: get_bond_descriptors is written for bond_lmax = 2, but types.f90 sets bond_lmax =", &
-            bond_lmax, "; restore bond_lmax = 2 or extend get_bond_descriptors"
-         call turbogap_abort()
-      end if
       n_bonds = 0
       do j = 2, size(rjs)
          if (rjs(j) < rcut) then
@@ -390,39 +395,58 @@ contains
          end if
       end do
 
-!   Pass 1, once per bond: its radial basis and unit vector, added to the moments
-      M0 = 0.d0
-      M1 = 0.d0
-      M2 = 0.d0
+!   w_m (l-m)!/(l+m)! for each (l, m), from soap_turbo's normalisation
+      pi = dacos(-1.d0)
+      call get_preflm(preflm, bond_lmax)
+      k = 0
+      do l = 0, bond_lmax
+         do m = 0, l
+            k = k + 1
+            l_of(k) = l
+            m_of(k) = m
+            wlm(k) = 4.d0*pi/dble(2*l + 1)*preflm(k)**2
+            if (m > 0) wlm(k) = 2.d0*wlm(k)
+         end do
+      end do
+
+!   Pass 1, once per bond: radial basis, unit vector and harmonics, added to coeff (C above)
+      coeff = (0.d0, 0.d0)
       do jb = 1, n_bonds
          j = bond_entry(jb)
          call radial_basis(rjs(j), rcut, n_channels, radial(:, jb))
          u(:, jb) = xyz(:, j)/rjs(j)
          species(jb) = neighbor_species(j)
+!       Polar coordinates of u. On the z axis phi is undefined, but there
+!       P_lm = 0 for every m > 0, so any value will do; atan2(0, 0) = 0.
+         x = max(-1.d0, min(1.d0, u(3, jb)))
+         phi = datan2(u(2, jb), u(1, jb))
+         call get_plm_array(plm, bond_lmax, x)
+         e1 = cmplx(dcos(phi), dsin(phi), kind=dp)
+         eim(0) = (1.d0, 0.d0)
+         do m = 1, bond_lmax
+            eim(m) = eim(m - 1)*e1
+         end do
+         do k = 1, k_max
+            Y(k, jb) = plm(k)*eim(m_of(k))
+         end do
          t = species(jb)
-         w = [u(1, jb)**2, u(2, jb)**2, u(3, jb)**2, u(1, jb)*u(2, jb), u(2, jb)*u(3, jb), u(3, jb)*u(1, jb)]
          do c = 1, n_channels
-            M0(c, t) = M0(c, t) + radial(c, jb)
-            M1(:, c, t) = M1(:, c, t) + radial(c, jb)*u(:, jb)
-            M2(:, c, t) = M2(:, c, t) + radial(c, jb)*w
+            coeff(:, c, t) = coeff(:, c, t) + radial(c, jb)*conjg(Y(:, jb))
          end do
       end do
 !   A result below this, after the subtraction in pass 2, has lost more than
 !   three of its sixteen digits to rounding: it is then recomputed directly
-      small_sum = 1.d-3*dsqrt(sum(M0**2))
+      small_sum = 1.d-3*dsqrt(sum(abs(coeff(1, :, :))**2))
 
-!   Pass 2, once per bond: read the three Legendre orders off the moments
+!   Pass 2, once per bond: each Legendre order from the coefficients
       n_a = size(A)
       do jb = 1, n_bonds
-!       u_j u_j^T in the same order as M2; the off-diagonal terms appear twice
-!       in u_j^T M2 u_j, hence the factor 2
-         w = [u(1, jb)**2, u(2, jb)**2, u(3, jb)**2, &
-              2.d0*u(1, jb)*u(2, jb), 2.d0*u(2, jb)*u(3, jb), 2.d0*u(3, jb)*u(1, jb)]
          do c = 1, n_channels
             do t = 1, n_species
-               A(1, t, c) = M0(c, t)
-               A(2, t, c) = dot_product(u(:, jb), M1(:, c, t))
-               A(3, t, c) = 1.5d0*dot_product(w, M2(:, c, t)) - 0.5d0*M0(c, t)
+               A(:, t, c) = 0.d0
+               do k = 1, k_max
+                  A(l_of(k) + 1, t, c) = A(l_of(k) + 1, t, c) + wlm(k)*real(Y(k, jb)*coeff(k, c, t), dp)
+               end do
             end do
 !           Take bond j itself out again: P_l(1) = 1 for every l
             A(:, species(jb), c) = A(:, species(jb), c) - radial(c, jb)
